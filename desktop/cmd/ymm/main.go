@@ -6,7 +6,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -80,6 +79,9 @@ func main() {
 
 	a := app.NewWithID("com.dirtybirthdaycake.ymm")
 
+	var settings_win fyne.Window
+	var tray_mgr *tray.Manager
+
 	notify_fn := func(title, body string) {
 		a.SendNotification(&fyne.Notification{
 			Title:   title,
@@ -91,9 +93,6 @@ func main() {
 	}
 
 	eng := engine.New(cfg, state, notify_fn)
-
-	var settings_win fyne.Window
-	var tray_mgr *tray.Manager
 
 	exec_path, exec_err := os.Executable()
 
