@@ -53,7 +53,7 @@ func Show(a fyne.App, cfg config.Settings, on_save OnSaveFunc) fyne.Window {
 	tabs := container.NewAppTabs(
 		container.NewTabItem("Calendars", cal_scroll),
 		container.NewTabItem("Webhooks", wh_scroll),
-		container.NewTabItemWithIcon("General", theme.SettingsIcon(), build_general_tab(s)),
+		container.NewTabItemWithIcon("General", theme.SettingsIcon(), build_general_tab(a, s)),
 	)
 
 	save_btn := widget.NewButton("Save", func() {
@@ -328,7 +328,7 @@ func do_test_webhook(win fyne.Window, wh config.WebhookConfig) {
 
 // ---- General tab ---------------------------------------------------------
 
-func build_general_tab(s *state) *fyne.Container {
+func build_general_tab(a fyne.App, s *state) *fyne.Container {
 	tz_entry := widget.NewEntry()
 	tz_entry.SetPlaceHolder("America/New_York")
 	tz_entry.SetText(s.cfg.Timezone)
@@ -360,15 +360,36 @@ func build_general_tab(s *state) *fyne.Container {
 	})
 	login_check.SetChecked(s.cfg.StartAtLogin)
 
+	agenda_check := widget.NewCheck("Send daily meeting agenda", func(v bool) {
+		s.cfg.DailyAgendaEnabled = v
+	})
+	agenda_check.SetChecked(s.cfg.DailyAgendaEnabled)
+
+	agenda_time_entry := widget.NewEntry()
+	agenda_time_entry.SetPlaceHolder("08:00")
+	if s.cfg.DailyAgendaTime != "" {
+		agenda_time_entry.SetText(s.cfg.DailyAgendaTime)
+	}
+	agenda_time_entry.OnChanged = func(v string) { s.cfg.DailyAgendaTime = v }
+
+	test_btn := widget.NewButton("Send test notification", func() {
+		a.SendNotification(&fyne.Notification{
+			Title:   "You're Missing a Meeting",
+			Content: "Notifications are working correctly.",
+		})
+	})
+
 	form := widget.NewForm(
 		widget.NewFormItem("Timezone", tz_entry),
 		widget.NewFormItem("Check interval (s)", interval_entry),
 		widget.NewFormItem("Late window (min)", late_window_entry),
 		widget.NewFormItem("", desktop_check),
 		widget.NewFormItem("", login_check),
+		widget.NewFormItem("", agenda_check),
+		widget.NewFormItem("Agenda time (HH:MM)", agenda_time_entry),
 	)
 
-	return container.NewVBox(form)
+	return container.NewVBox(form, test_btn)
 }
 
 // ---- Import / Export -----------------------------------------------------

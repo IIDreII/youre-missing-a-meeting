@@ -16,7 +16,7 @@ import (
 type Status int
 
 const (
-	StatusIdle    Status = iota
+	StatusIdle Status = iota
 	StatusFetching
 	StatusOK
 	StatusFetchFail
@@ -41,16 +41,19 @@ type NotifyFunc func(title, body string)
 
 // Engine runs the calendar-fetch-and-remind loop in the background.
 type Engine struct {
-	settings     config.Settings
-	state        *calendar.State
-	notify       NotifyFunc
-	statusMu     sync.RWMutex
-	status       Status
-	lastError    error
-	meetings     []calendar.Meeting
-	meetingsMu   sync.RWMutex
-	cancel       context.CancelFunc
-	done         chan struct{}
+	settings      config.Settings
+	state         *calendar.State
+	notify        NotifyFunc
+	statusMu      sync.RWMutex
+	status        Status
+	lastError     error
+	meetings      []calendar.Meeting
+	meetingsMu    sync.RWMutex
+	cancel        context.CancelFunc
+	done          chan struct{}
+	snoozeMu      sync.Mutex
+	snoozed       map[string]time.Time // uid → snooze until
+	agendaSentDay int                  // day-of-year when daily agenda was last sent
 }
 
 // New creates an Engine. notify may be nil (desktop notifications will be skipped).
@@ -60,6 +63,7 @@ func New(settings config.Settings, state *calendar.State, notify NotifyFunc) *En
 		state:    state,
 		notify:   notify,
 		done:     make(chan struct{}),
+		snoozed:  make(map[string]time.Time),
 	}
 }
 
@@ -68,6 +72,17 @@ func (e *Engine) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	go e.run(ctx)
+	if e.settings.DailyAgendaEnabled && e.settings.DailyAgendaTime != "" {
+		go e.run_daily_agenda(ctx)
+	}
+}
+
+// Snooze suppresses all reminders for uid until d has elapsed.
+// If the reminder was not yet marked sent, it will re-fire after the snooze expires.
+func (e *Engine) Snooze(uid string, d time.Duration) {
+	e.snoozeMu.Lock()
+	e.snoozed[uid] = time.Now().Add(d)
+	e.snoozeMu.Unlock()
 }
 
 // Stop shuts down the engine and waits for it to exit.
@@ -159,6 +174,19 @@ func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 }
 
 func (e *Engine) dispatch(ctx context.Context, r calendar.Reminder) {
+	// Skip if snoozed; do NOT mark sent so the reminder re-fires after expiry.
+	e.snoozeMu.Lock()
+	snooze_until, is_snoozed := e.snoozed[r.Meeting.UID]
+	e.snoozeMu.Unlock()
+	if is_snoozed {
+		if time.Now().Before(snooze_until) {
+			return
+		}
+		e.snoozeMu.Lock()
+		delete(e.snoozed, r.Meeting.UID)
+		e.snoozeMu.Unlock()
+	}
+
 	// Desktop notification.
 	if e.settings.DesktopNotifications && e.notify != nil {
 		title := fmt.Sprintf("Meeting in %d min", r.MinutesBefore)
@@ -197,6 +225,67 @@ func (e *Engine) setStatus(s Status, err error) {
 	defer e.statusMu.Unlock()
 	e.status = s
 	e.lastError = err
+}
+
+// run_daily_agenda sends a morning digest of today's meetings at the configured time.
+func (e *Engine) run_daily_agenda(ctx context.Context) {
+	for {
+		fire_at := next_agenda_fire(time.Now(), e.settings.DailyAgendaTime)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Until(fire_at)):
+		}
+
+		// Guard against double-fire within the same day.
+		if e.agendaSentDay == fire_at.YearDay() {
+			continue
+		}
+		e.agendaSentDay = fire_at.YearDay()
+
+		meetings := e.UpcomingMeetings()
+		today := meetings_for_day(meetings, fire_at)
+		if len(today) == 0 {
+			continue
+		}
+		if e.notify != nil {
+			body := fmt.Sprintf("%d meeting(s) today", len(today))
+			for i, m := range today {
+				if i >= 5 {
+					body += fmt.Sprintf("\n…and %d more", len(today)-5)
+					break
+				}
+				body += fmt.Sprintf("\n%s — %s", m.Start.Format("3:04 PM"), m.Summary)
+			}
+			e.notify("Your day at a glance", body)
+		}
+	}
+}
+
+// next_agenda_fire returns the next wall-clock time matching HH:MM (today or tomorrow).
+func next_agenda_fire(now time.Time, hhmm string) time.Time {
+	var h, m int
+	if _, err := fmt.Sscanf(hhmm, "%d:%d", &h, &m); err != nil {
+		h, m = 8, 0
+	}
+	candidate := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
+	if candidate.Before(now) {
+		candidate = candidate.Add(24 * time.Hour)
+	}
+	return candidate
+}
+
+// meetings_for_day returns meetings that start on the same calendar day as ref.
+func meetings_for_day(all []calendar.Meeting, ref time.Time) []calendar.Meeting {
+	var out []calendar.Meeting
+	y, mo, d := ref.Date()
+	for _, m := range all {
+		my, mmo, md := m.Start.Date()
+		if my == y && mmo == mo && md == d {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // webhookAppliesToCalendar returns true when the webhook should fire for

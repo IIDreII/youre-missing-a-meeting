@@ -35,6 +35,8 @@ type Settings struct {
 	LateWindowMinutes    int    // fire a missed reminder if within this window; default 10
 	DesktopNotifications bool
 	StartAtLogin         bool
+	DailyAgendaEnabled   bool
+	DailyAgendaTime      string // "HH:MM" 24-hour local time; default "08:00"
 }
 
 // DefaultSettings returns a Settings with safe defaults.
@@ -43,5 +45,6 @@ func DefaultSettings() Settings {
 		CheckIntervalSeconds: 60,
 		LateWindowMinutes:    10,
 		DesktopNotifications: true,
+		DailyAgendaTime:      "08:00",
 	}
 }

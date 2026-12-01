@@ -13,20 +13,20 @@ import (
 // rawEvent holds everything parsed from a single VEVENT block before
 // recurrence expansion.
 type rawEvent struct {
-	uid           string
-	summary       string
-	start         time.Time
-	end           time.Time
-	location      string
-	joinURL       string
-	organizer     string
-	status        MeetingStatus
-	showAs        ShowAs
-	isAllDay      bool
-	rrule         string
-	exdates       []time.Time
-	recurrenceID  time.Time // non-zero means this is an override
-	sequence      int
+	uid          string
+	summary      string
+	start        time.Time
+	end          time.Time
+	location     string
+	joinURL      string
+	organizer    string
+	status       MeetingStatus
+	showAs       ShowAs
+	isAllDay     bool
+	rrule        string
+	exdates      []time.Time
+	recurrenceID time.Time // non-zero means this is an override
+	sequence     int
 }
 
 // Parse converts raw .ics bytes into a list of Meetings.
@@ -128,6 +128,11 @@ func parseVEvent(ev *ics.VEvent, vtimezones map[string]*time.Location) (rawEvent
 	}
 	if p := ev.GetProperty(ics.ComponentPropertyUrl); p != nil && re.joinURL == "" {
 		re.joinURL = p.Value
+	}
+	if re.joinURL == "" {
+		if p := ev.GetProperty(ics.ComponentPropertyDescription); p != nil {
+			re.joinURL = extractConferenceURL(p.Value)
+		}
 	}
 
 	if p := ev.GetProperty(ics.ComponentPropertyOrganizer); p != nil {
@@ -250,15 +255,44 @@ func parseShowAs(ev *ics.VEvent) ShowAs {
 	return ShowAsBusy
 }
 
-// extractURL finds the first http(s) URL in a location string.
-func extractURL(loc string) string {
-	for _, word := range strings.Fields(loc) {
+// extractURL finds the first http(s) URL in a string.
+func extractURL(s string) string {
+	for _, word := range strings.Fields(s) {
 		u, err := url.ParseRequestURI(word)
 		if err == nil && (u.Scheme == "http" || u.Scheme == "https") {
 			return word
 		}
 	}
 	return ""
+}
+
+// conference_hosts is a priority list of known video-conferencing domains.
+// URLs matching these are preferred over generic https:// links.
+var conference_hosts = []string{
+	"teams.microsoft.com",
+	"meet.google.com",
+	"zoom.us",
+	"webex.com",
+	"gotomeeting.com",
+	"bluejeans.com",
+	"whereby.com",
+}
+
+// extractConferenceURL scans text for a known video-conferencing URL first,
+// then falls back to any https URL.
+func extractConferenceURL(text string) string {
+	for _, word := range strings.Fields(text) {
+		u, err := url.ParseRequestURI(word)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		for _, host := range conference_hosts {
+			if strings.HasSuffix(u.Hostname(), host) {
+				return word
+			}
+		}
+	}
+	return extractURL(text)
 }
 
 // durationToGo converts an iCal DURATION string like P1DT2H30M to a Go

@@ -34,7 +34,7 @@ func expandRecurrences(events []rawEvent) []rawEvent {
 
 	// Expand each master.
 	// Use a wide window so that test data with fixed past dates is included.
-	horizon := time.Now().Add(90 * 24 * time.Hour)  // 90 days ahead
+	horizon := time.Now().Add(90 * 24 * time.Hour)    // 90 days ahead
 	lookback := time.Now().Add(-365 * 24 * time.Hour) // 1 year back
 
 	for _, master := range masters {
@@ -83,7 +83,7 @@ func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
 		occ := master
 		occ.start = t
 		occ.end = t.Add(duration)
-		occ.rrule = ""       // expanded occurrence is not itself recurring
+		occ.rrule = "" // expanded occurrence is not itself recurring
 		occ.exdates = nil
 		out = append(out, occ)
 	}
