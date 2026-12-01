@@ -1,2 +1,194 @@
-# youre-missing-a-meeting
-You're Missing A Meeting
+# You're Missing a Meeting
+
+> A lightweight, cross-platform system tray app that watches your iCal/WebCal calendar feeds and fires desktop notifications before your meetings start.
+
+[![Desktop CI](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/actions/workflows/ci-desktop.yml/badge.svg)](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/actions/workflows/ci-desktop.yml)
+[![Go 1.24](https://img.shields.io/badge/go-1.24-blue.svg)](https://golang.org/dl/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+---
+
+## Overview
+
+`ymm` runs silently in your system tray, polls one or more iCal/WebCal URLs on a smart schedule, and pops a native OS notification before each meeting. No browser extension, no calendar app required — just a URL and a binary.
+
+```
+Tray menu (macOS / Windows / Linux)
+┌─────────────────────────────────────┐
+│  You're Missing a Meeting           │
+│  ─────────────────────────────────  │
+│  ● Daily standup            in 8m   │
+│  [!] Design review ⟵ conflict  2m  │
+│      ├─ Open                        │
+│      ├─ Snooze 5 min                │
+│      ├─ Snooze 10 min               │
+│      └─ Snooze 30 min               │
+│  ─────────────────────────────────  │
+│  Settings…                          │
+│  Quit                               │
+└─────────────────────────────────────┘
+```
+
+---
+
+## Features
+
+| Feature | Detail |
+|---|---|
+| **Native OS notifications** | Dispatches to Windows Action Center, macOS Notification Center, and Linux FreeDesktop/D-Bus |
+| **System tray icon** | Flat indigo calendar icon; turns orange-badged when a notification fires |
+| **Conflict detection** | Overlapping meetings are prefixed with `[!]` in the tray menu |
+| **Snooze** | Suppress a reminder for 5, 10, or 30 minutes without dismissing it permanently |
+| **Multiple calendar feeds** | Unlimited iCal/WebCal URLs; each has its own name and reminder schedule |
+| **Configurable reminders** | Per-calendar list of minutes-before (e.g. `15,5,0`) |
+| **Conference URL extraction** | Finds Teams, Zoom, Meet, Webex links from location, URL, or description fields |
+| **Daily agenda** | Optional morning digest of the day's meetings at a configurable time |
+| **Webhooks** | POST notifications to Slack, Discord, or any JSON endpoint |
+| **Skip free / all-day** | Filter out events marked as Free or all-day |
+| **Auto-update check** | Polls GitHub Releases every 24 h; shows a tray banner when a new version is available |
+| **Start at login** | Registers with the OS autostart mechanism on each platform |
+| **Single-instance lock** | A second launch brings the existing instance to focus |
+| **Smart polling** | Next fetch is scheduled relative to the nearest upcoming meeting |
+
+---
+
+## Installation
+
+### Pre-built binaries
+
+Download the latest release for your platform from the [Releases](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/releases) page.
+
+| Platform | Archive |
+|---|---|
+| macOS arm64 (Apple Silicon) | `ymm_vX.Y.Z_darwin_arm64.tar.gz` |
+| macOS amd64 (Intel) | `ymm_vX.Y.Z_darwin_amd64.tar.gz` |
+| Linux amd64 | `ymm_vX.Y.Z_linux_amd64.tar.gz` |
+| Windows amd64 | `ymm_vX.Y.Z_windows_amd64.zip` |
+
+Extract and run `ymm` (or `ymm.exe`). On first launch with no config file detected, the Settings window opens automatically.
+
+### Build from source
+
+```bash
+git clone https://github.com/dirtybirthdaycake/youre-missing-a-meeting.git
+cd youre-missing-a-meeting/desktop
+
+# Linux — requires libgl and X11/Wayland headers
+sudo apt-get install libgl1-mesa-dev xorg-dev libayatana-appindicator3-dev
+
+go build -o ymm ./cmd/ymm
+./ymm
+```
+
+---
+
+## Configuration
+
+Settings are stored in a `.env` file. The app auto-detects it at the following locations (first found wins):
+
+| OS | Path |
+|---|---|
+| macOS | `~/.config/ymm/.env` |
+| Linux | `$XDG_CONFIG_HOME/ymm/.env` or `~/.config/ymm/.env` |
+| Windows | `%APPDATA%\ymm\.env` |
+
+You can also pass `--env /path/to/.env` to load a specific file, or use the **Settings** window in the tray menu.
+
+### Key settings
+
+```env
+# Primary calendar (iCal/WebCal URL)
+OUTLOOK_ALERTS_CALENDAR_URL=https://outlook.office365.com/owa/calendar/...
+
+# Optional display name shown in the tray
+OUTLOOK_ALERTS_CALENDAR_NAME=Work
+
+# Minutes before each meeting to remind (comma-separated)
+OUTLOOK_ALERTS_REMINDER_MINUTES=15,5
+
+# Skip events marked as "Free"
+OUTLOOK_ALERTS_SKIP_FREE=true
+
+# Skip all-day events
+OUTLOOK_ALERTS_SKIP_ALL_DAY=true
+
+# Morning agenda digest
+OUTLOOK_ALERTS_DAILY_AGENDA=true
+OUTLOOK_ALERTS_DAILY_AGENDA_TIME=08:00
+
+# Launch ymm at login
+OUTLOOK_ALERTS_START_AT_LOGIN=true
+
+# Optional webhook (Slack / Discord / JSON)
+OUTLOOK_ALERTS_WEBHOOK_URL=https://hooks.slack.com/services/...
+OUTLOOK_ALERTS_WEBHOOK_FORMAT=slack
+```
+
+Additional calendar feeds use a numbered suffix: `OUTLOOK_ALERTS_CALENDAR_2_URL`, `OUTLOOK_ALERTS_CALENDAR_2_NAME`, etc. (up to 20).
+
+---
+
+## Architecture
+
+```
+desktop/
+├── cmd/ymm/           # Entry point — wires Fyne app, engine, tray, settings
+├── internal/
+│   ├── calendar/      # iCal fetch, parse, recurrence expansion, reminder scheduling
+│   ├── config/        # .env read/write, settings struct, validation
+│   ├── engine/        # Background poll loop, dispatch, snooze, daily agenda
+│   ├── tray/          # System tray icon, menu, alert state, update banner
+│   ├── ui/settings/   # Fyne settings window
+│   ├── autostart/     # Platform-specific login-item registration
+│   ├── updater/       # GitHub Releases version check
+│   ├── webhook/       # HTTP POST formatting (JSON, Slack, Discord)
+│   ├── assets/        # Embedded PNG tray icons
+│   └── singleinstance/# File-lock single-instance guard
+└── cmd/gen-icons/     # Programmatic icon generator (run once; output committed)
+```
+
+The engine and UI are fully decoupled. The engine communicates through a `NotifyFunc` callback; the tray and settings window hold no direct engine state.
+
+---
+
+## Roadmap
+
+Tracked as GitHub Issues:
+
+| Issue | Description | Priority |
+|---|---|---|
+| [#3](../../issues/3) | Package macOS release as `.app` bundle | P2 |
+| [#4](../../issues/4) | Settings UI: add/remove multiple calendar sources | P2 |
+| [#5](../../issues/5) | Quick-join: open meeting URL directly from tray | P2 |
+| [#6](../../issues/6) | Persist snooze state across restarts | P2 |
+| [#7](../../issues/7) | Show next-meeting countdown in tray | P3 |
+| [#8](../../issues/8) | iCal feed authentication (Basic Auth / Bearer token) | P3 |
+| [#9](../../issues/9) | Linux: distribute as `.deb` and `.rpm` packages | P3 |
+| [#10](../../issues/10) | Notification action buttons (Join / Snooze from toast) | P3 |
+| [#11](../../issues/11) | Windows: produce an installer (`.exe`) | P3 |
+
+---
+
+## AI Authorship
+
+This project — from the initial architecture to the final binary — was written entirely by [Claude](https://claude.ai) (Anthropic). No human wrote any Go, CI configuration, or build tooling. The developer's role was direction, review, and iteration via chat.
+
+### A professional developer's assessment
+
+**What was done well:**
+
+The codebase reflects solid Go idioms throughout. Package boundaries are clean: `calendar` owns all iCal concerns, `engine` owns the loop and dispatch logic, `config` owns persistence — none bleed into each other. The `.env` round-trip implementation (`EnvFile`) is notably careful: it preserves comments and unrecognised keys across save cycles, which is rare attention to detail for config code. Concurrency is handled correctly — mutexes guard all shared state, goroutine lifetimes are tied to `context.Context`, and `Stop()` drains cleanly. The recurrence expansion logic handles RRULE, EXDATE, and per-instance overrides in a way that would be tedious to write by hand. Test coverage is focused on the right things: parsing edge cases, recurrence expansion, and config round-trips.
+
+**Where human review would add value:**
+
+The settings UI is functional but visually minimal — a production product would want a designer's pass. The `.env` file as a configuration surface is pragmatic but not user-friendly for non-technical users; a future version would benefit from proper keychain integration for credential storage. The Windows cross-compilation via mingw works but has not been tested end-to-end on a real Windows machine — the CI runner validates the build, not the runtime behaviour. The autostart implementations are straightforward but do not handle edge cases like the executable path changing after an in-place update.
+
+**Overall:**
+
+For a project of this scope — cross-platform GUI app, iCal parsing with full recurrence support, CI/CD, multiple notification backends, and clean architecture — the output is production-adjacent. It is not production-ready (no code signing, no crash reporting, no telemetry, limited error surfaces in the UI), but it is a solid foundation that a small team could ship from with a few weeks of polish.
+
+---
+
+## License
+
+MIT
