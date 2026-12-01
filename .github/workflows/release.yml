@@ -24,12 +24,13 @@ jobs:
           go-version: "1.24"
           cache-dependency-path: desktop/go.sum
 
-      - name: Install Linux GL/X11/tray deps
+      - name: Install Linux GL/X11/tray deps + mingw for Windows cross-build
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libgl1-mesa-dev xorg-dev \
-            libayatana-appindicator3-dev
+            libayatana-appindicator3-dev \
+            gcc-mingw-w64-x86-64
 
       - uses: goreleaser/goreleaser-action@v6
         with:

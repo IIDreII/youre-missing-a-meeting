@@ -18,14 +18,16 @@ builds:
       - -s -w
       - -X main.version={{.Version}}
 
-  # Windows — Fyne uses pure-Go Win32 bindings so CGO_ENABLED=0 works here,
-  # letting us cross-compile from the Linux CI runner.
+  # Windows — cross-compiled from Linux using mingw-w64.
+  # Fyne requires CGO (OpenGL headers), so the CI runner must have
+  # gcc-mingw-w64-x86-64 installed before invoking GoReleaser.
   - id: ymm-windows
     dir: desktop
     main: ./cmd/ymm
     binary: ymm
     env:
-      - CGO_ENABLED=0
+      - CGO_ENABLED=1
+      - CC=x86_64-w64-mingw32-gcc
     goos: [windows]
     goarch: [amd64]
     ldflags:

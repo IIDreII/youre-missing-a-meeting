@@ -156,7 +156,7 @@ func parseVEvent(ev *ics.VEvent, vtimezones map[string]*time.Location) (rawEvent
 	}
 
 	if p := ev.GetProperty(ics.ComponentPropertySequence); p != nil {
-		fmt.Sscanf(p.Value, "%d", &re.sequence)
+		_, _ = fmt.Sscanf(p.Value, "%d", &re.sequence)
 	}
 
 	return re, nil
@@ -284,7 +284,7 @@ func durationToGo(s string) string {
 			break
 		}
 		n := 0
-		fmt.Sscanf(s[i:j], "%d", &n)
+		_, _ = fmt.Sscanf(s[i:j], "%d", &n)
 		switch s[j] {
 		case 'D':
 			days = n
