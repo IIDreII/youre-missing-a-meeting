@@ -13,9 +13,18 @@ import (
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/engine"
 )
 
+// version is set at build time by GoReleaser via -ldflags.
+var version = "dev"
+
 func main() {
 	envPath := flag.String("env", "", "path to .env file (default: auto-detect)")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("ymm", version)
+		return
+	}
 
 	path := *envPath
 	if path == "" {
@@ -52,9 +61,9 @@ func main() {
 		log.Fatalf("load state: %v", err)
 	}
 
-	e := engine.New(settings, state, nil) // nil = no desktop notifications in CLI mode
+	e := engine.New(settings, state, nil)
 	e.Start()
-	log.Printf("engine started (env: %s)", path)
+	log.Printf("ymm %s started (env: %s)", version, path)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)

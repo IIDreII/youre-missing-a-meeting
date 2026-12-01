@@ -18,6 +18,9 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
+# GoReleaser output
+dist/
+
 # Editor
 .vscode/
 .idea/
