@@ -99,7 +99,7 @@ func build_calendars_tab(win fyne.Window, s *state) *fyne.Container {
 			url_label.Wrapping = fyne.TextWrapWord
 			detail := container.NewVBox(name_label, url_label)
 
-			edit_btn := widget.NewButtonWithIcon("", theme.EditIcon(), func() {
+			edit_btn := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
 				show_calendar_dialog(win, &s.calendars[i], "Edit Calendar", refresh)
 			})
 			test_btn := widget.NewButtonWithIcon("", theme.ConfirmIcon(), func() {
@@ -241,7 +241,7 @@ func build_webhooks_tab(win fyne.Window, s *state) *fyne.Container {
 			url_label.Wrapping = fyne.TextWrapWord
 			detail := container.NewVBox(name_label, url_label)
 
-			edit_btn := widget.NewButtonWithIcon("", theme.EditIcon(), func() {
+			edit_btn := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
 				show_webhook_dialog(win, &s.webhooks[i], "Edit Webhook", refresh)
 			})
 			test_btn := widget.NewButtonWithIcon("", theme.ConfirmIcon(), func() {
