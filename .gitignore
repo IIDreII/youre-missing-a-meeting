@@ -5,6 +5,8 @@
 # Go
 desktop/bin/
 desktop/*.exe
+desktop/gen-icons
+desktop/ymm
 
 # Python
 __pycache__/
