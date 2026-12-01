@@ -1,0 +1,73 @@
+package calendar
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const fetchTimeout = 30 * time.Second
+const maxBodyBytes = 10 << 20 // 10 MB
+
+// Fetch downloads an .ics feed from url.
+// It accepts webcal:// links and rejects HTML login pages.
+// URL and any error details are never logged to avoid leaking credentials.
+func Fetch(ctx context.Context, rawURL string) ([]byte, error) {
+	normalized := normalizeURL(rawURL)
+
+	c := &http.Client{Timeout: fetchTimeout}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalized, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("User-Agent", "youre-missing-a-meeting/1.0")
+
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch failed") // no URL in error
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read body: %w", err)
+	}
+
+	if isHTMLPage(body) {
+		return nil, fmt.Errorf("server returned an HTML page (probably a login redirect)")
+	}
+
+	return body, nil
+}
+
+// normalizeURL converts webcal:// to https://.
+func normalizeURL(u string) string {
+	if strings.HasPrefix(u, "webcal://") {
+		return "https://" + u[len("webcal://"):]
+	}
+	return u
+}
+
+// isHTMLPage returns true when body starts with an HTML doctype or <html tag.
+func isHTMLPage(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	lower := strings.ToLower(string(trimmed[:min(512, len(trimmed))]))
+	return strings.HasPrefix(lower, "<!doctype html") ||
+		strings.HasPrefix(lower, "<html")
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

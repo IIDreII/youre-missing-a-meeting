@@ -1,0 +1,42 @@
+name: Service CI
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+    paths: ["service/**", "testdata/**"]
+  pull_request:
+    paths: ["service/**", "testdata/**"]
+
+jobs:
+  pytest:
+    name: pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: service/requirements*.txt
+
+      - name: Install dependencies
+        working-directory: service
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+
+      - name: Run pytest
+        working-directory: service
+        run: pytest -v
+
+  docker-build:
+    name: Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build service image (test target)
+        working-directory: service
+        run: docker build --target test -t youre-missing-a-meeting-service:test .

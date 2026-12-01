@@ -1,0 +1,4 @@
+# Add your Python service dependencies here.
+# Example:
+# icalendar>=5.0
+# requests>=2.31
