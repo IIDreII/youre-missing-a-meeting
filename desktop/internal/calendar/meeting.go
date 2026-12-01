@@ -6,7 +6,7 @@ import "time"
 type MeetingStatus int
 
 const (
-	StatusConfirmed  MeetingStatus = iota
+	StatusConfirmed MeetingStatus = iota
 	StatusTentative
 	StatusCancelled
 )
@@ -15,8 +15,8 @@ const (
 type ShowAs int
 
 const (
-	ShowAsBusy    ShowAs = iota
-	ShowAsFree    // TRANSP:TRANSPARENT
+	ShowAsBusy ShowAs = iota
+	ShowAsFree        // TRANSP:TRANSPARENT
 	ShowAsTentative
 	ShowAsOOF
 	ShowAsWorkingElsewhere
@@ -29,7 +29,7 @@ type Meeting struct {
 	Start       time.Time
 	End         time.Time
 	Location    string
-	JoinURL     string   // first URL found in LOCATION or URL property
+	JoinURL     string // first URL found in LOCATION or URL property
 	Organizer   string
 	Status      MeetingStatus
 	ShowAs      ShowAs

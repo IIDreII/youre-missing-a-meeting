@@ -6,16 +6,19 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/autostart"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/engine"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/singleinstance"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/tray"
 	uisettings "github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/settings"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/updater"
 )
 
 // version is set at build time by GoReleaser via -ldflags.
@@ -76,17 +79,22 @@ func main() {
 
 	a := app.NewWithID("com.dirtybirthdaycake.ymm")
 
+	var settings_win fyne.Window
+	var tray_mgr *tray.Manager
+
 	notify_fn := func(title, body string) {
 		a.SendNotification(&fyne.Notification{
 			Title:   title,
 			Content: body,
 		})
+		if tray_mgr != nil {
+			tray_mgr.SetAlerted()
+		}
 	}
 
 	eng := engine.New(cfg, state, notify_fn)
 
-	var settings_win fyne.Window
-	var tray_mgr *tray.Manager
+	exec_path, exec_err := os.Executable()
 
 	on_save := func(new_cfg config.Settings) {
 		if env_path == "" {
@@ -94,6 +102,11 @@ func main() {
 		}
 		if save_err := config.SaveSettings(ef, new_cfg, env_path); save_err != nil {
 			log.Printf("save settings: %v", save_err)
+		}
+		if exec_err == nil {
+			if as_err := autostart.Set(new_cfg.StartAtLogin, exec_path); as_err != nil {
+				log.Printf("autostart: %v", as_err)
+			}
 		}
 		cfg = new_cfg
 		eng.Stop()
@@ -118,6 +131,18 @@ func main() {
 
 	tray_mgr = tray.New(a, eng, on_settings)
 	tray_mgr.StartPeriodicUpdate()
+
+	// Background update checker: waits 15 s then polls every 24 h.
+	go func() {
+		time.Sleep(15 * time.Second)
+		for {
+			tag, err := updater.LatestTag()
+			if err == nil && updater.IsNewer(tag, version) {
+				tray_mgr.SetUpdateAvailable(tag)
+			}
+			time.Sleep(24 * time.Hour)
+		}
+	}()
 
 	// Start engine only if config is valid; otherwise prompt for settings.
 	validation_errs := config.Validate(cfg)

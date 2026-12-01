@@ -195,9 +195,9 @@ func settingsFromEnv(ef *EnvFile) Settings {
 			return
 		}
 		c := CalendarConfig{
-			URL:      url,
-			Name:     ef.get(nameKey),
-			SkipFree: parseBool(ef.get(skipFreeKey)),
+			URL:        url,
+			Name:       ef.get(nameKey),
+			SkipFree:   parseBool(ef.get(skipFreeKey)),
 			SkipAllDay: parseBool(ef.get(skipAllDayKey)),
 		}
 		if rem := ef.get(reminderKey); rem != "" {
@@ -267,6 +267,12 @@ func settingsFromEnv(ef *EnvFile) Settings {
 	}
 	if v := ef.get("OUTLOOK_ALERTS_START_AT_LOGIN"); v != "" {
 		s.StartAtLogin = parseBool(v)
+	}
+	if v := ef.get("OUTLOOK_ALERTS_DAILY_AGENDA"); v != "" {
+		s.DailyAgendaEnabled = parseBool(v)
+	}
+	if v := ef.get("OUTLOOK_ALERTS_DAILY_AGENDA_TIME"); v != "" {
+		s.DailyAgendaTime = v
 	}
 	return s
 }
@@ -343,6 +349,8 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 	ef.set("OUTLOOK_ALERTS_LATE_WINDOW_MINUTES", strconv.Itoa(s.LateWindowMinutes))
 	ef.set("OUTLOOK_ALERTS_DESKTOP_NOTIFICATIONS", formatBool(s.DesktopNotifications))
 	ef.set("OUTLOOK_ALERTS_START_AT_LOGIN", formatBool(s.StartAtLogin))
+	ef.set("OUTLOOK_ALERTS_DAILY_AGENDA", formatBool(s.DailyAgendaEnabled))
+	setOrDelete("OUTLOOK_ALERTS_DAILY_AGENDA_TIME", s.DailyAgendaTime)
 }
 
 // ---- parse helpers ----
