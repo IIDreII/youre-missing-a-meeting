@@ -1,0 +1,47 @@
+package config
+
+// WebhookFormat describes the payload shape sent to a webhook.
+type WebhookFormat string
+
+const (
+	FormatJSON    WebhookFormat = "json"
+	FormatDiscord WebhookFormat = "discord"
+	FormatSlack   WebhookFormat = "slack"
+)
+
+// CalendarConfig holds settings for one calendar subscription.
+type CalendarConfig struct {
+	URL             string
+	Name            string
+	ReminderMinutes []int // e.g. [15, 5, 1]; fires this many minutes before start
+	SkipFree        bool  // skip TRANSP:TRANSPARENT events
+	SkipAllDay      bool  // skip all-day events
+}
+
+// WebhookConfig holds settings for one outbound webhook.
+type WebhookConfig struct {
+	URL       string
+	Format    WebhookFormat
+	Headers   map[string]string // extra request headers
+	Calendars []int             // 1-indexed calendar indices; empty means all
+}
+
+// Settings holds the full application configuration.
+type Settings struct {
+	Calendars            []CalendarConfig
+	Webhooks             []WebhookConfig
+	Timezone             string // IANA name; "" means system default
+	CheckIntervalSeconds int    // how often the engine polls; default 60
+	LateWindowMinutes    int    // fire a missed reminder if within this window; default 10
+	DesktopNotifications bool
+	StartAtLogin         bool
+}
+
+// DefaultSettings returns a Settings with safe defaults.
+func DefaultSettings() Settings {
+	return Settings{
+		CheckIntervalSeconds: 60,
+		LateWindowMinutes:    10,
+		DesktopNotifications: true,
+	}
+}

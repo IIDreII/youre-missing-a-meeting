@@ -1,0 +1,27 @@
+# .env files contain credentials — never commit them
+.env
+.env.*
+
+# Go
+desktop/bin/
+desktop/*.exe
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# GoReleaser output
+dist/
+
+# Editor
+.vscode/
+.idea/
+*.swp

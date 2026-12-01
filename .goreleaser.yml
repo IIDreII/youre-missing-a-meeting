@@ -1,0 +1,79 @@
+version: 2
+
+project_name: ymm
+
+before:
+  hooks:
+    - sh -c "cd desktop && go mod tidy"
+
+builds:
+  # Linux — native build (Fyne requires CGo on Linux for OpenGL).
+  - id: ymm-linux
+    dir: desktop
+    main: ./cmd/ymm
+    binary: ymm
+    goos: [linux]
+    goarch: [amd64]
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+
+  # Windows — Fyne uses pure-Go Win32 bindings so CGO_ENABLED=0 works here,
+  # letting us cross-compile from the Linux CI runner.
+  - id: ymm-windows
+    dir: desktop
+    main: ./cmd/ymm
+    binary: ymm
+    env:
+      - CGO_ENABLED=0
+    goos: [windows]
+    goarch: [amd64]
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+
+archives:
+  - id: ymm-linux
+    builds: [ymm-linux]
+    name_template: "ymm_{{.Version}}_{{.Os}}_{{.Arch}}"
+    files: []
+
+  - id: ymm-windows
+    builds: [ymm-windows]
+    name_template: "ymm_{{.Version}}_{{.Os}}_{{.Arch}}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: []
+
+checksum:
+  name_template: "ymm_{{.Version}}_checksums.txt"
+  algorithm: sha256
+
+changelog:
+  use: github
+  sort: asc
+  groups:
+    - title: Features
+      regexp: "^feat"
+      order: 0
+    - title: Bug fixes
+      regexp: "^fix"
+      order: 1
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - "^chore:"
+      - "^ci:"
+      - "^docs:"
+      - Merge pull request
+      - Merge branch
+
+release:
+  github:
+    owner: dirtybirthdaycake
+    name: youre-missing-a-meeting
+  draft: false
+  prerelease: auto
+  name_template: "{{.ProjectName}} {{.Tag}}"

@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions:
+  contents: write  # create release, upload assets
+
+jobs:
+  # Linux + Windows: GoReleaser on ubuntu creates the GitHub release object
+  # and uploads Linux (native CGo) and Windows (CGO_ENABLED=0) archives.
+  release-linux-windows:
+    name: Release Linux + Windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: desktop/go.sum
+
+      - name: Install Linux GL/X11/tray deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1-mesa-dev xorg-dev \
+            libayatana-appindicator3-dev
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # macOS amd64: native build on Intel runner (macos-13).
+  release-macos-amd64:
+    name: Release macOS amd64
+    needs: release-linux-windows
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: desktop/go.sum
+
+      - name: Build
+        working-directory: desktop
+        run: |
+          go build \
+            -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
+            -o ymm \
+            ./cmd/ymm
+
+      - name: Package
+        working-directory: desktop
+        run: |
+          tar czf ymm_${{ github.ref_name }}_darwin_amd64.tar.gz ymm
+
+      - name: Upload to release
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload ${{ github.ref_name }} \
+            ymm_${{ github.ref_name }}_darwin_amd64.tar.gz \
+            --repo ${{ github.repository }}
+
+  # macOS arm64: native build on Apple Silicon runner (macos-latest).
+  release-macos-arm64:
+    name: Release macOS arm64
+    needs: release-linux-windows
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: desktop/go.sum
+
+      - name: Build
+        working-directory: desktop
+        run: |
+          go build \
+            -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
+            -o ymm \
+            ./cmd/ymm
+
+      - name: Package
+        working-directory: desktop
+        run: |
+          tar czf ymm_${{ github.ref_name }}_darwin_arm64.tar.gz ymm
+
+      - name: Upload to release
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload ${{ github.ref_name }} \
+            ymm_${{ github.ref_name }}_darwin_arm64.tar.gz \
+            --repo ${{ github.repository }}
+

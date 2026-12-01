@@ -1,0 +1,37 @@
+name: Task (ticket)
+description: A concrete piece of work within a story
+labels: ["task"]
+body:
+  - type: input
+    id: story
+    attributes:
+      label: Parent story
+      placeholder: "#N"
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: What to do
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+    validations:
+      required: false
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options: ["desktop", "service", "both", "infra"]
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options: ["P0", "P1", "P2", "P3"]
+    validations:
+      required: true

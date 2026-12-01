@@ -1,0 +1,309 @@
+package calendar
+
+import (
+	"bytes"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	ics "github.com/arran4/golang-ical"
+)
+
+// rawEvent holds everything parsed from a single VEVENT block before
+// recurrence expansion.
+type rawEvent struct {
+	uid           string
+	summary       string
+	start         time.Time
+	end           time.Time
+	location      string
+	joinURL       string
+	organizer     string
+	status        MeetingStatus
+	showAs        ShowAs
+	isAllDay      bool
+	rrule         string
+	exdates       []time.Time
+	recurrenceID  time.Time // non-zero means this is an override
+	sequence      int
+}
+
+// Parse converts raw .ics bytes into a list of Meetings.
+// calendarIdx is passed through to each Meeting.
+func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
+	cal, err := ics.ParseCalendar(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("parse ics: %w", err)
+	}
+
+	// Collect VTIMEZONE definitions from the feed.
+	vtimezones := map[string]*time.Location{}
+	// golang-ical doesn't expose VTIMEZONE components directly; we fall back
+	// to the Windows mapping and standard IANA names.
+
+	var events []rawEvent
+	for _, comp := range cal.Components {
+		ev, ok := comp.(*ics.VEvent)
+		if !ok {
+			continue
+		}
+		re, err := parseVEvent(ev, vtimezones)
+		if err != nil {
+			continue // skip malformed events
+		}
+		events = append(events, re)
+	}
+
+	expanded := expandRecurrences(events)
+
+	meetings := make([]Meeting, 0, len(expanded))
+	for _, re := range expanded {
+		if re.status == StatusCancelled {
+			continue
+		}
+		meetings = append(meetings, Meeting{
+			UID:         re.uid,
+			Summary:     re.summary,
+			Start:       re.start,
+			End:         re.end,
+			Location:    re.location,
+			JoinURL:     re.joinURL,
+			Organizer:   re.organizer,
+			Status:      re.status,
+			ShowAs:      re.showAs,
+			IsAllDay:    re.isAllDay,
+			CalendarIdx: calendarIdx,
+			Sequence:    re.sequence,
+		})
+	}
+	return meetings, nil
+}
+
+func parseVEvent(ev *ics.VEvent, vtimezones map[string]*time.Location) (rawEvent, error) {
+	re := rawEvent{}
+
+	if p := ev.GetProperty(ics.ComponentPropertyUniqueId); p != nil {
+		re.uid = p.Value
+	}
+	// Synthetic UID when missing so we can still track reminders.
+	if re.uid == "" {
+		if p := ev.GetProperty(ics.ComponentPropertySummary); p != nil {
+			re.uid = "noid-" + p.Value
+		} else {
+			re.uid = "noid-unknown"
+		}
+	}
+
+	if p := ev.GetProperty(ics.ComponentPropertySummary); p != nil {
+		re.summary = p.Value
+	}
+
+	var err error
+	re.start, re.isAllDay, err = parseDT(ev.GetProperty(ics.ComponentPropertyDtStart), vtimezones)
+	if err != nil {
+		return re, fmt.Errorf("DTSTART: %w", err)
+	}
+
+	propDuration := ics.ComponentProperty(ics.PropertyDuration)
+	if end := ev.GetProperty(ics.ComponentPropertyDtEnd); end != nil {
+		re.end, _, err = parseDT(end, vtimezones)
+		if err != nil {
+			re.end = re.start
+		}
+	} else if dur := ev.GetProperty(propDuration); dur != nil {
+		d, err2 := time.ParseDuration(durationToGo(dur.Value))
+		if err2 == nil {
+			re.end = re.start.Add(d)
+		} else {
+			re.end = re.start
+		}
+	} else {
+		re.end = re.start
+	}
+
+	if p := ev.GetProperty(ics.ComponentPropertyLocation); p != nil {
+		re.location = p.Value
+		re.joinURL = extractURL(p.Value)
+	}
+	if p := ev.GetProperty(ics.ComponentPropertyUrl); p != nil && re.joinURL == "" {
+		re.joinURL = p.Value
+	}
+
+	if p := ev.GetProperty(ics.ComponentPropertyOrganizer); p != nil {
+		re.organizer = strings.TrimPrefix(p.Value, "mailto:")
+	}
+
+	re.status = parseStatus(ev)
+	re.showAs = parseShowAs(ev)
+
+	if p := ev.GetProperty(ics.ComponentPropertyRrule); p != nil {
+		re.rrule = p.Value
+	}
+
+	for _, p := range ev.Properties {
+		if p.IANAToken == string(ics.ComponentPropertyExdate) {
+			t, _, err := parseDT(&p, vtimezones)
+			if err == nil {
+				re.exdates = append(re.exdates, t)
+			}
+		}
+	}
+
+	propRecurrenceID := ics.ComponentProperty(ics.PropertyRecurrenceId)
+	if p := ev.GetProperty(propRecurrenceID); p != nil {
+		re.recurrenceID, _, _ = parseDT(p, vtimezones)
+	}
+
+	if p := ev.GetProperty(ics.ComponentPropertySequence); p != nil {
+		fmt.Sscanf(p.Value, "%d", &re.sequence)
+	}
+
+	return re, nil
+}
+
+// parseDT extracts a time from a DTSTART or DTEND property.
+// Returns (time, isAllDay, error).
+func parseDT(p *ics.IANAProperty, vtimezones map[string]*time.Location) (time.Time, bool, error) {
+	if p == nil {
+		return time.Time{}, false, fmt.Errorf("property is nil")
+	}
+	val := p.Value
+
+	// DATE value (all-day): YYYYMMDD
+	if isDateValue(p) || len(val) == 8 {
+		t, err := time.ParseInLocation("20060102", val, time.UTC)
+		return t, true, err
+	}
+
+	// Get TZID parameter. Strip surrounding quotes Outlook sometimes adds.
+	tzName := ""
+	if vals, ok := p.ICalParameters["TZID"]; ok && len(vals) > 0 {
+		tzName = strings.Trim(vals[0], `"'`)
+	}
+
+	// UTC (Z suffix).
+	if strings.HasSuffix(val, "Z") {
+		t, err := time.ParseInLocation("20060102T150405Z", val, time.UTC)
+		return t, false, err
+	}
+
+	// Floating time (no zone specified) — treat as UTC.
+	if tzName == "" {
+		t, err := time.ParseInLocation("20060102T150405", val, time.UTC)
+		return t, false, err
+	}
+
+	loc := ResolveTimezone(tzName, vtimezones)
+	t, err := time.ParseInLocation("20060102T150405", val, loc)
+	return t, false, err
+}
+
+func isDateValue(p *ics.IANAProperty) bool {
+	if vals, ok := p.ICalParameters["VALUE"]; ok {
+		for _, v := range vals {
+			if v == "DATE" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func parseStatus(ev *ics.VEvent) MeetingStatus {
+	p := ev.GetProperty(ics.ComponentPropertyStatus)
+	if p == nil {
+		return StatusConfirmed
+	}
+	switch strings.ToUpper(p.Value) {
+	case "TENTATIVE":
+		return StatusTentative
+	case "CANCELLED":
+		return StatusCancelled
+	default:
+		return StatusConfirmed
+	}
+}
+
+func parseShowAs(ev *ics.VEvent) ShowAs {
+	// TRANSP:TRANSPARENT means free.
+	if p := ev.GetProperty(ics.ComponentPropertyTransp); p != nil {
+		if strings.ToUpper(p.Value) == "TRANSPARENT" {
+			return ShowAsFree
+		}
+	}
+	// X-MICROSOFT-CDO-BUSYSTATUS overrides.
+	for _, p := range ev.Properties {
+		if strings.EqualFold(p.IANAToken, "X-MICROSOFT-CDO-BUSYSTATUS") {
+			switch strings.ToUpper(p.Value) {
+			case "FREE":
+				return ShowAsFree
+			case "TENTATIVE":
+				return ShowAsTentative
+			case "OOF":
+				return ShowAsOOF
+			case "WORKINGELSEWHERE":
+				return ShowAsWorkingElsewhere
+			}
+		}
+	}
+	return ShowAsBusy
+}
+
+// extractURL finds the first http(s) URL in a location string.
+func extractURL(loc string) string {
+	for _, word := range strings.Fields(loc) {
+		u, err := url.ParseRequestURI(word)
+		if err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			return word
+		}
+	}
+	return ""
+}
+
+// durationToGo converts an iCal DURATION string like P1DT2H30M to a Go
+// duration string.  It is intentionally simple — it handles the common cases
+// Outlook produces.
+func durationToGo(s string) string {
+	// iCal: P[n]DT[n]H[n]M[n]S → Go: [n*24]h[n]h[n]m[n]s
+	s = strings.TrimPrefix(s, "P")
+	var days, hours, mins, secs int
+	tPart := false
+	i := 0
+	for i < len(s) {
+		if s[i] == 'T' {
+			tPart = true
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j == i || j >= len(s) {
+			break
+		}
+		n := 0
+		fmt.Sscanf(s[i:j], "%d", &n)
+		switch s[j] {
+		case 'D':
+			days = n
+		case 'H':
+			hours = n
+		case 'M':
+			if tPart {
+				mins = n
+			}
+		case 'S':
+			secs = n
+		case 'W':
+			days = n * 7
+		}
+		i = j + 1
+	}
+	total := time.Duration(days)*24*time.Hour +
+		time.Duration(hours)*time.Hour +
+		time.Duration(mins)*time.Minute +
+		time.Duration(secs)*time.Second
+	return total.String()
+}

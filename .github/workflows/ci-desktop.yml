@@ -1,0 +1,91 @@
+name: Desktop CI
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+    paths: ["desktop/**", "testdata/**"]
+  pull_request:
+    paths: ["desktop/**", "testdata/**"]
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: desktop/go.sum
+
+      - name: Install Linux GL/X11/tray deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1-mesa-dev xorg-dev \
+            libayatana-appindicator3-dev
+
+      - name: go vet
+        working-directory: desktop
+        run: go vet ./...
+
+      - name: go test
+        working-directory: desktop
+        run: go test -v -race ./...
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: desktop/go.sum
+
+      - name: Install Linux GL/X11/tray deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1-mesa-dev xorg-dev \
+            libayatana-appindicator3-dev
+
+      - uses: golangci/golangci-lint-action@v6
+        with:
+          working-directory: desktop
+          version: latest
+
+  snapshot:
+    name: Snapshot build (Linux + Windows)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: desktop/go.sum
+
+      - name: Install Linux GL/X11/tray deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1-mesa-dev xorg-dev \
+            libayatana-appindicator3-dev
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
