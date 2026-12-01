@@ -7,28 +7,39 @@ before:
     - sh -c "cd desktop && go mod tidy"
 
 builds:
-  - id: ymm
+  # Linux — native build (Fyne requires CGo on Linux for OpenGL).
+  - id: ymm-linux
+    dir: desktop
+    main: ./cmd/ymm
+    binary: ymm
+    goos: [linux]
+    goarch: [amd64]
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+
+  # Windows — Fyne uses pure-Go Win32 bindings so CGO_ENABLED=0 works here,
+  # letting us cross-compile from the Linux CI runner.
+  - id: ymm-windows
     dir: desktop
     main: ./cmd/ymm
     binary: ymm
     env:
       - CGO_ENABLED=0
-    goos:
-      - linux
-      - windows
-      - darwin
-    goarch:
-      - amd64
-      - arm64
-    ignore:
-      - goos: windows
-        goarch: arm64
+    goos: [windows]
+    goarch: [amd64]
     ldflags:
       - -s -w
       - -X main.version={{.Version}}
 
 archives:
-  - id: ymm
+  - id: ymm-linux
+    builds: [ymm-linux]
+    name_template: "ymm_{{.Version}}_{{.Os}}_{{.Arch}}"
+    files: []
+
+  - id: ymm-windows
+    builds: [ymm-windows]
     name_template: "ymm_{{.Version}}_{{.Os}}_{{.Arch}}"
     format_overrides:
       - goos: windows

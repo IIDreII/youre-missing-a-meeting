@@ -5,70 +5,130 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/signal"
-	"syscall"
+	"path/filepath"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/app"
 
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/engine"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/singleinstance"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/tray"
+	uisettings "github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/settings"
 )
 
 // version is set at build time by GoReleaser via -ldflags.
 var version = "dev"
 
 func main() {
-	envPath := flag.String("env", "", "path to .env file (default: auto-detect)")
-	showVersion := flag.Bool("version", false, "print version and exit")
+	env_flag := flag.String("env", "", "path to .env file (default: auto-detect)")
+	show_version := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
-	if *showVersion {
+	if *show_version {
 		fmt.Println("ymm", version)
 		return
 	}
 
-	path := *envPath
-	if path == "" {
-		var err error
-		path, err = config.FindEnvFile()
-		if err != nil {
-			log.Fatalf("find .env: %v", err)
-		}
-	}
-
-	_, settings, err := config.LoadSettings(path)
+	release, err := singleinstance.Acquire()
 	if err != nil {
-		log.Fatalf("load settings from %s: %v", path, err)
-	}
-
-	if errs := config.Validate(settings); len(errs) > 0 {
-		fmt.Fprintln(os.Stderr, "Configuration errors:")
-		for _, e := range errs {
-			fmt.Fprintf(os.Stderr, "  - %v\n", e)
-		}
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	defer release()
 
-	stateDir, err := config.StateDir()
+	env_path := *env_flag
+	if env_path == "" {
+		found, find_err := config.FindEnvFile()
+		if find_err == nil {
+			env_path = found
+		}
+	}
+
+	var ef *config.EnvFile
+	var cfg config.Settings
+
+	if env_path != "" {
+		raw_ef, loaded_cfg, load_err := config.LoadSettings(env_path)
+		if load_err != nil {
+			log.Fatalf("load settings from %s: %v", env_path, load_err)
+		}
+		ef = raw_ef
+		cfg = loaded_cfg
+	} else {
+		ef = config.NewEnvFile()
+		cfg = config.DefaultSettings()
+	}
+
+	state_dir, err := config.StateDir()
 	if err != nil {
 		log.Fatalf("state dir: %v", err)
 	}
-	if err = os.MkdirAll(stateDir, 0o700); err != nil {
+	if err = os.MkdirAll(state_dir, 0o700); err != nil {
 		log.Fatalf("mkdir state dir: %v", err)
 	}
 
-	state, err := calendar.LoadState(stateDir)
+	state, err := calendar.LoadState(state_dir)
 	if err != nil {
 		log.Fatalf("load state: %v", err)
 	}
 
-	e := engine.New(settings, state, nil)
-	e.Start()
-	log.Printf("ymm %s started (env: %s)", version, path)
+	a := app.NewWithID("com.dirtybirthdaycake.ymm")
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
+	notify_fn := func(title, body string) {
+		a.SendNotification(&fyne.Notification{
+			Title:   title,
+			Content: body,
+		})
+	}
 
-	log.Println("shutting down...")
-	e.Stop()
+	eng := engine.New(cfg, state, notify_fn)
+
+	var settings_win fyne.Window
+	var tray_mgr *tray.Manager
+
+	on_save := func(new_cfg config.Settings) {
+		if env_path == "" {
+			env_path = filepath.Join(state_dir, ".env")
+		}
+		if save_err := config.SaveSettings(ef, new_cfg, env_path); save_err != nil {
+			log.Printf("save settings: %v", save_err)
+		}
+		cfg = new_cfg
+		eng.Stop()
+		eng = engine.New(new_cfg, state, notify_fn)
+		if errs := config.Validate(new_cfg); len(errs) == 0 {
+			eng.Start()
+		}
+		if tray_mgr != nil {
+			tray_mgr.Update()
+		}
+	}
+
+	on_settings := func() {
+		if settings_win != nil {
+			settings_win.Show()
+			settings_win.RequestFocus()
+			return
+		}
+		settings_win = uisettings.Show(a, cfg, on_save)
+		settings_win.SetOnClosed(func() { settings_win = nil })
+	}
+
+	tray_mgr = tray.New(a, eng, on_settings)
+	tray_mgr.StartPeriodicUpdate()
+
+	// Start engine only if config is valid; otherwise prompt for settings.
+	validation_errs := config.Validate(cfg)
+	if len(validation_errs) == 0 {
+		eng.Start()
+	} else {
+		log.Printf("ymm %s: config invalid, opening settings", version)
+		on_settings()
+	}
+
+	a.Run()
+
+	eng.Stop()
 }

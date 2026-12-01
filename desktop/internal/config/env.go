@@ -17,13 +17,13 @@ type envLine struct {
 	value string
 }
 
-// envFile is a parsed .env file that preserves every line.
-type envFile struct {
+// EnvFile is a parsed .env file that preserves every line, including comments.
+type EnvFile struct {
 	lines []envLine
 }
 
-func parseEnvFile(r io.Reader) (*envFile, error) {
-	f := &envFile{}
+func parseEnvFile(r io.Reader) (*EnvFile, error) {
+	f := &EnvFile{}
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		raw := scanner.Text()
@@ -58,7 +58,7 @@ func unquoteEnvValue(v string) string {
 	return v
 }
 
-func (f *envFile) get(key string) string {
+func (f *EnvFile) get(key string) string {
 	for i := len(f.lines) - 1; i >= 0; i-- {
 		if f.lines[i].key == key {
 			return f.lines[i].value
@@ -68,7 +68,7 @@ func (f *envFile) get(key string) string {
 }
 
 // set updates an existing key or appends a new one.
-func (f *envFile) set(key, value string) {
+func (f *EnvFile) set(key, value string) {
 	for i := range f.lines {
 		if f.lines[i].key == key {
 			f.lines[i].value = value
@@ -84,7 +84,7 @@ func (f *envFile) set(key, value string) {
 }
 
 // delete removes all lines with the given key.
-func (f *envFile) delete(key string) {
+func (f *EnvFile) delete(key string) {
 	out := f.lines[:0]
 	for _, l := range f.lines {
 		if l.key != key {
@@ -101,7 +101,7 @@ func quoteEnvValue(v string) string {
 	return v
 }
 
-func (f *envFile) writeTo(w io.Writer) error {
+func (f *EnvFile) writeTo(w io.Writer) error {
 	for _, l := range f.lines {
 		if _, err := fmt.Fprintln(w, l.raw); err != nil {
 			return err
@@ -112,7 +112,7 @@ func (f *envFile) writeTo(w io.Writer) error {
 
 // saveAtomic writes the file to a temp path in the same directory, then
 // renames it over the destination so a crash mid-write cannot corrupt it.
-func (f *envFile) saveAtomic(path string) error {
+func (f *EnvFile) saveAtomic(path string) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".env.tmp.*")
 	if err != nil {
@@ -135,13 +135,34 @@ func (f *envFile) saveAtomic(path string) error {
 	return nil
 }
 
+// NewEnvFile returns an empty EnvFile for creating a .env from scratch.
+func NewEnvFile() *EnvFile {
+	return &EnvFile{}
+}
+
+// LoadSettingsFromReader parses an io.Reader as a .env file and returns
+// a Settings value. Useful for importing a .env without a filesystem path.
+func LoadSettingsFromReader(r io.Reader) (*EnvFile, Settings, error) {
+	ef, err := parseEnvFile(r)
+	if err != nil {
+		return nil, Settings{}, err
+	}
+	return ef, settingsFromEnv(ef), nil
+}
+
+// SaveSettingsToWriter writes settings to w using ef for comment preservation.
+func SaveSettingsToWriter(ef *EnvFile, s Settings, w io.Writer) error {
+	applySettingsToEnv(ef, s)
+	return ef.writeTo(w)
+}
+
 // LoadSettings reads path and builds a Settings from its values.
 // Unknown keys are preserved for round-trip writes.
-func LoadSettings(path string) (*envFile, Settings, error) {
+func LoadSettings(path string) (*EnvFile, Settings, error) {
 	fh, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return &envFile{}, DefaultSettings(), nil
+			return &EnvFile{}, DefaultSettings(), nil
 		}
 		return nil, Settings{}, err
 	}
@@ -157,14 +178,14 @@ func LoadSettings(path string) (*envFile, Settings, error) {
 
 // SaveSettings writes settings back to path, preserving comments and
 // unrecognised lines from ef.
-func SaveSettings(ef *envFile, s Settings, path string) error {
+func SaveSettings(ef *EnvFile, s Settings, path string) error {
 	applySettingsToEnv(ef, s)
 	return ef.saveAtomic(path)
 }
 
 // ---- mapping between Settings and env keys ----
 
-func settingsFromEnv(ef *envFile) Settings {
+func settingsFromEnv(ef *EnvFile) Settings {
 	s := DefaultSettings()
 
 	// First calendar/webhook use the OUTLOOK_ALERTS_ prefix directly.
@@ -250,7 +271,7 @@ func settingsFromEnv(ef *envFile) Settings {
 	return s
 }
 
-func applySettingsToEnv(ef *envFile, s Settings) {
+func applySettingsToEnv(ef *EnvFile, s Settings) {
 	setOrDelete := func(key, value string) {
 		if value == "" {
 			ef.delete(key)

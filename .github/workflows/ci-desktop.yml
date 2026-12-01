@@ -24,9 +24,13 @@ jobs:
           go-version: "1.24"
           cache-dependency-path: desktop/go.sum
 
-      - name: Install Linux GL/X11 deps
+      - name: Install Linux GL/X11/tray deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1-mesa-dev xorg-dev \
+            libayatana-appindicator3-dev
 
       - name: go vet
         working-directory: desktop
@@ -47,8 +51,12 @@ jobs:
           go-version: "1.24"
           cache-dependency-path: desktop/go.sum
 
-      - name: Install Linux GL/X11 deps
-        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev
+      - name: Install Linux GL/X11/tray deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1-mesa-dev xorg-dev \
+            libayatana-appindicator3-dev
 
       - uses: golangci/golangci-lint-action@v6
         with:
@@ -56,7 +64,7 @@ jobs:
           version: latest
 
   snapshot:
-    name: Snapshot build
+    name: Snapshot build (Linux + Windows)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +75,13 @@ jobs:
         with:
           go-version: "1.24"
           cache-dependency-path: desktop/go.sum
+
+      - name: Install Linux GL/X11/tray deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1-mesa-dev xorg-dev \
+            libayatana-appindicator3-dev
 
       - uses: goreleaser/goreleaser-action@v6
         with:
