@@ -81,6 +81,9 @@ func main() {
 			Title:   title,
 			Content: body,
 		})
+		if tray_mgr != nil {
+			tray_mgr.SetAlerted()
+		}
 	}
 
 	eng := engine.New(cfg, state, notify_fn)
