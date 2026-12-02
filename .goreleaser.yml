@@ -48,6 +48,39 @@ archives:
         formats: [zip]
     files: []
 
+nfpms:
+  - id: ymm-linux-packages
+    ids: [ymm-linux]
+    package_name: youre-missing-a-meeting
+    file_name_template: "ymm_{{.Version}}_{{.Os}}_{{.Arch}}"
+    vendor: dirtybirthdaycake
+    homepage: https://github.com/dirtybirthdaycake/youre-missing-a-meeting
+    maintainer: dirtybirthdaycake
+    description: Desktop app that alerts you before calendar meetings start
+    license: MIT
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/local/bin
+    contents:
+      - src: desktop/cmd/ymm/youre-missing-a-meeting.desktop
+        dst: /usr/share/applications/youre-missing-a-meeting.desktop
+        type: config|noreplace
+        packager: deb
+      - src: desktop/cmd/ymm/youre-missing-a-meeting.desktop
+        dst: /usr/share/applications/youre-missing-a-meeting.desktop
+        type: config|noreplace
+        packager: rpm
+    overrides:
+      deb:
+        dependencies:
+          - libgl1
+          - libx11-6
+      rpm:
+        dependencies:
+          - mesa-libGL
+          - libX11
+
 checksum:
   name_template: "ymm_{{.Version}}_checksums.txt"
   algorithm: sha256

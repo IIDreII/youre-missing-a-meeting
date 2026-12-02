@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=You're Missing a Meeting
+Comment=Get alerted before your calendar meetings start
+Exec=ymm
+Icon=ymm
+Categories=Office;Utility;
+StartupNotify=false
