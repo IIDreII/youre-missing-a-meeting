@@ -47,7 +47,7 @@ Tray menu (macOS / Windows / Linux)
 | **Skip free / all-day** | Filter out events marked as Free or all-day |
 | **Auto-update check** | Polls GitHub Releases every 24 h; shows a tray banner when a new version is available |
 | **Start at login** | Registers with the OS autostart mechanism on each platform |
-| **Single-instance lock** | A second launch brings the existing instance to focus |
+| **Single-instance lock** | A second launch opens the running instance's Settings window |
 | **Smart polling** | Next fetch is scheduled relative to the nearest upcoming meeting |
 
 ---

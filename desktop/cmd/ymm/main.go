@@ -35,9 +35,9 @@ func main() {
 		return
 	}
 
-	release, err := singleinstance.Acquire()
+	release, activations, err := singleinstance.Acquire()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintf(os.Stderr, "%v; opened its settings window\n", err)
 		os.Exit(1)
 	}
 	defer release()
@@ -133,6 +133,12 @@ func main() {
 
 	tray_mgr = tray.New(a, eng, on_settings)
 	tray_mgr.StartPeriodicUpdate()
+
+	go func() {
+		for range activations {
+			fyne.Do(on_settings)
+		}
+	}()
 
 	// Background update checker: waits 15 s then polls every 24 h.
 	go func() {
