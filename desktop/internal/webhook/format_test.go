@@ -81,6 +81,50 @@ func TestFormatGenericJSON(t *testing.T) {
 	}
 }
 
+func TestFormatNtfy(t *testing.T) {
+	payload, err := Format(config.FormatNtfy, Payload{
+		Reminder: makeReminder("Design Review", 5),
+		Now:      time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err = json.Unmarshal(payload, &body); err != nil {
+		t.Fatalf("not valid JSON: %v", err)
+	}
+	if body["message"] != "Design Review" {
+		t.Errorf("message = %v, want Design Review", body["message"])
+	}
+	if body["title"] == "" {
+		t.Error("title must not be empty")
+	}
+	if body["priority"].(float64) != 4 {
+		t.Errorf("priority = %v, want 4", body["priority"])
+	}
+	tags, ok := body["tags"].([]any)
+	if !ok || len(tags) == 0 {
+		t.Error("tags must be a non-empty array")
+	}
+}
+
+func TestFormatNtfy_StartingNow(t *testing.T) {
+	payload, err := Format(config.FormatNtfy, Payload{
+		Reminder: makeReminder("All Hands", 0),
+		Now:      time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err = json.Unmarshal(payload, &body); err != nil {
+		t.Fatalf("not valid JSON: %v", err)
+	}
+	if body["title"] != "Meeting starting now" {
+		t.Errorf("title = %v, want 'Meeting starting now'", body["title"])
+	}
+}
+
 func TestMinutesLabel(t *testing.T) {
 	cases := []struct {
 		n    int

@@ -7,6 +7,7 @@ const (
 	FormatJSON    WebhookFormat = "json"
 	FormatDiscord WebhookFormat = "discord"
 	FormatSlack   WebhookFormat = "slack"
+	FormatNtfy    WebhookFormat = "ntfy"
 )
 
 // CalendarConfig holds settings for one calendar subscription.

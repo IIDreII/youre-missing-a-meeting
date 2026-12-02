@@ -299,7 +299,7 @@ func show_webhook_dialog(win fyne.Window, wh *config.WebhookConfig, title string
 	url_entry.SetText(wh.URL)
 
 	format_sel := widget.NewSelect(
-		[]string{string(config.FormatJSON), string(config.FormatDiscord), string(config.FormatSlack)},
+		[]string{string(config.FormatJSON), string(config.FormatDiscord), string(config.FormatSlack), string(config.FormatNtfy)},
 		nil,
 	)
 	format_sel.SetSelected(string(wh.Format))

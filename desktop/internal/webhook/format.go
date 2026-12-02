@@ -22,6 +22,8 @@ func Format(format config.WebhookFormat, p Payload) ([]byte, error) {
 		return formatDiscord(p)
 	case config.FormatSlack:
 		return formatSlack(p)
+	case config.FormatNtfy:
+		return formatNtfy(p)
 	default:
 		return formatGenericJSON(p)
 	}
@@ -76,6 +78,24 @@ func buildMessage(r calendar.Reminder) string {
 		msg += fmt.Sprintf("\n📍 %s", m.Location)
 	}
 	return msg
+}
+
+// formatNtfy produces a JSON body compatible with ntfy.sh topics.
+// The webhook URL should be the ntfy topic URL (e.g. https://ntfy.sh/my-alerts).
+func formatNtfy(p Payload) ([]byte, error) {
+	m := p.Reminder.Meeting
+	when := minutesLabel(p.Reminder.MinutesBefore)
+	title := fmt.Sprintf("Meeting in %s", when)
+	if p.Reminder.MinutesBefore == 0 {
+		title = "Meeting starting now"
+	}
+	body := map[string]any{
+		"title":    title,
+		"message":  m.Summary,
+		"priority": 4,
+		"tags":     []string{"calendar"},
+	}
+	return json.Marshal(body)
 }
 
 func minutesLabel(n int) string {
