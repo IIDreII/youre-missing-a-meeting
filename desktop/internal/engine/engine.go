@@ -316,17 +316,22 @@ func (e *Engine) run_daily_agenda(ctx context.Context) {
 			continue
 		}
 		if e.notify != nil {
-			body := fmt.Sprintf("%d meeting(s) today", len(today))
-			for i, m := range today {
-				if i >= 5 {
-					body += fmt.Sprintf("\n…and %d more", len(today)-5)
-					break
-				}
-				body += fmt.Sprintf("\n%s — %s", m.Start.Format("3:04 PM"), m.Summary)
-			}
-			e.notify("Your day at a glance", body)
+			e.notify("Your day at a glance", agenda_body(today))
 		}
 	}
+}
+
+// agenda_body builds the notification body for the daily agenda.
+func agenda_body(today []calendar.Meeting) string {
+	body := fmt.Sprintf("%d meeting(s) today", len(today))
+	for i, m := range today {
+		if i >= 5 {
+			body += fmt.Sprintf("\n…and %d more", len(today)-5)
+			break
+		}
+		body += fmt.Sprintf("\n%s — %s", m.Start.Format("3:04 PM"), m.Summary)
+	}
+	return body
 }
 
 // next_agenda_fire returns the next wall-clock time matching HH:MM (today or tomorrow).
