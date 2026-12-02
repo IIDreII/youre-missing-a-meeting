@@ -1,0 +1,11 @@
+version: "2"
+
+run:
+  # Loading the CGo Fyne/GLFW packages can exceed the 1m default on a cold cache.
+  timeout: 5m
+
+linters:
+  exclusions:
+    # Keep golangci-lint v1's default exclusions (unchecked Close/Remove errors, etc.).
+    presets:
+      - std-error-handling

@@ -11,15 +11,23 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Hosted macOS runners are often capacity-constrained; a macOS leg that cannot
+    # get a runner or fails should not fail the whole run.
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
+        experimental: [false]
+        include:
+          - os: macos-latest
+            experimental: true
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24"
           cache-dependency-path: desktop/go.sum
@@ -44,9 +52,9 @@ jobs:
     name: E2E smoke (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24"
           cache-dependency-path: desktop/go.sum
@@ -71,9 +79,9 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24"
           cache-dependency-path: desktop/go.sum
@@ -85,22 +93,21 @@ jobs:
             libgl1-mesa-dev xorg-dev \
             libayatana-appindicator3-dev
 
-      - uses: golangci/golangci-lint-action@v6
+      - uses: golangci/golangci-lint-action@v9
         with:
           working-directory: desktop
-          version: latest
-          # Loading the CGo Fyne/GLFW packages can exceed the 1m default on a cold cache.
-          args: --timeout=5m
+          # Pinned so lint results do not change underneath us; settings live in desktop/.golangci.yml.
+          version: v2.6.2
 
   snapshot:
     name: Snapshot build (Linux + Windows)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24"
           cache-dependency-path: desktop/go.sum
