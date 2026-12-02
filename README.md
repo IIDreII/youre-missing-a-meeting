@@ -115,6 +115,10 @@ OUTLOOK_ALERTS_SKIP_FREE=true
 # Skip all-day events
 OUTLOOK_ALERTS_SKIP_ALL_DAY=true
 
+# Mute this calendar: its meetings still show in the tray, but it sends no
+# desktop or webhook alerts. Numbered calendars use OUTLOOK_ALERTS_CALENDAR_N_MUTED.
+OUTLOOK_ALERTS_CALENDAR_MUTED=false
+
 # Morning agenda digest
 OUTLOOK_ALERTS_DAILY_AGENDA=true
 OUTLOOK_ALERTS_DAILY_AGENDA_TIME=08:00
