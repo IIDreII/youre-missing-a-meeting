@@ -109,7 +109,10 @@ func (m *Manager) refresh() {
 		m.deskApp.SetSystemTrayIcon(assets.IconNormal())
 	}
 
-	items := m.meeting_items()
+	header := next_meeting_header(m.eng.UpcomingMeetings(), time.Now())
+	header.Disabled = true
+	items := []*fyne.MenuItem{header, fyne.NewMenuItemSeparator()}
+	items = append(items, m.meeting_items()...)
 	items = append(items, fyne.NewMenuItemSeparator())
 
 	status, _ := m.eng.Status()
@@ -171,7 +174,14 @@ func (m *Manager) meeting_items() []*fyne.MenuItem {
 		if conflicts(meet, upcoming) {
 			label = "[!] " + label
 		}
-		item := fyne.NewMenuItem(label, nil)
+
+		// When a join URL is present, clicking the top-level item opens it directly.
+		var top_action func()
+		if meet.JoinURL != "" {
+			join_url := meet.JoinURL
+			top_action = func() { open_url(m.fyneApp, join_url) }
+		}
+		item := fyne.NewMenuItem(label, top_action)
 
 		// Build child menu: open link (if available) + snooze options.
 		var children []*fyne.MenuItem
@@ -231,4 +241,36 @@ func open_url(a fyne.App, raw string) {
 		return
 	}
 	_ = a.OpenURL(u)
+}
+
+// next_meeting_header returns a disabled label item showing the soonest
+// upcoming meeting within the next 24 hours, or "No upcoming meetings".
+func next_meeting_header(all []calendar.Meeting, now time.Time) *fyne.MenuItem {
+	var soonest *calendar.Meeting
+	for i := range all {
+		m := &all[i]
+		if m.Start.Before(now) || m.Start.After(now.Add(24*time.Hour)) {
+			continue
+		}
+		if soonest == nil || m.Start.Before(soonest.Start) {
+			soonest = m
+		}
+	}
+	if soonest == nil {
+		return fyne.NewMenuItem("No upcoming meetings", nil)
+	}
+	diff := soonest.Start.Sub(now)
+	var when string
+	if diff < time.Minute {
+		when = "now"
+	} else if diff < time.Hour {
+		when = fmt.Sprintf("in %dm", int(diff.Minutes()))
+	} else {
+		when = soonest.Start.Format("3:04 PM")
+	}
+	name := soonest.Summary
+	if len(name) > 28 {
+		name = name[:26] + "…"
+	}
+	return fyne.NewMenuItem(fmt.Sprintf("Next: %s (%s)", name, when), nil)
 }

@@ -92,7 +92,8 @@ func main() {
 		}
 	}
 
-	eng := engine.New(cfg, state, notify_fn)
+	snooze_file := filepath.Join(state_dir, "snooze.json")
+	eng := engine.New(cfg, state, notify_fn, snooze_file)
 
 	exec_path, exec_err := os.Executable()
 
@@ -110,7 +111,7 @@ func main() {
 		}
 		cfg = new_cfg
 		eng.Stop()
-		eng = engine.New(new_cfg, state, notify_fn)
+		eng = engine.New(new_cfg, state, notify_fn, snooze_file)
 		if errs := config.Validate(new_cfg); len(errs) == 0 {
 			eng.Start()
 		}

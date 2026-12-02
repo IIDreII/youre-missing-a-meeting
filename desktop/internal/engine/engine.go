@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"sync"
 	"time"
 
@@ -53,18 +55,24 @@ type Engine struct {
 	done          chan struct{}
 	snoozeMu      sync.Mutex
 	snoozed       map[string]time.Time // uid → snooze until
+	snooze_file   string               // path for persistent snooze state; "" = no persistence
 	agendaSentDay int                  // day-of-year when daily agenda was last sent
 }
 
 // New creates an Engine. notify may be nil (desktop notifications will be skipped).
-func New(settings config.Settings, state *calendar.State, notify NotifyFunc) *Engine {
-	return &Engine{
-		settings: settings,
-		state:    state,
-		notify:   notify,
-		done:     make(chan struct{}),
-		snoozed:  make(map[string]time.Time),
+// snooze_file is the path to a JSON file used to persist snooze state across restarts;
+// pass an empty string to disable persistence.
+func New(settings config.Settings, state *calendar.State, notify NotifyFunc, snooze_file string) *Engine {
+	e := &Engine{
+		settings:    settings,
+		state:       state,
+		notify:      notify,
+		done:        make(chan struct{}),
+		snoozed:     make(map[string]time.Time),
+		snooze_file: snooze_file,
 	}
+	e.load_snooze()
+	return e
 }
 
 // Start launches the background loop. Call Stop to shut it down cleanly.
@@ -83,6 +91,57 @@ func (e *Engine) Snooze(uid string, d time.Duration) {
 	e.snoozeMu.Lock()
 	e.snoozed[uid] = time.Now().Add(d)
 	e.snoozeMu.Unlock()
+	e.save_snooze()
+}
+
+// load_snooze reads the snooze file and populates the in-memory map.
+// Expired entries are silently discarded.
+func (e *Engine) load_snooze() {
+	if e.snooze_file == "" {
+		return
+	}
+	data, err := os.ReadFile(e.snooze_file)
+	if err != nil {
+		return // missing file is normal on first run
+	}
+	var raw map[string]time.Time
+	if err = json.Unmarshal(data, &raw); err != nil {
+		log.Printf("snooze load: %v", err)
+		return
+	}
+	now := time.Now()
+	e.snoozeMu.Lock()
+	for uid, until := range raw {
+		if until.After(now) {
+			e.snoozed[uid] = until
+		}
+	}
+	e.snoozeMu.Unlock()
+}
+
+// save_snooze writes the current snooze map to disk, pruning expired entries.
+func (e *Engine) save_snooze() {
+	if e.snooze_file == "" {
+		return
+	}
+	now := time.Now()
+	e.snoozeMu.Lock()
+	out := make(map[string]time.Time, len(e.snoozed))
+	for uid, until := range e.snoozed {
+		if until.After(now) {
+			out[uid] = until
+		}
+	}
+	e.snoozeMu.Unlock()
+
+	data, err := json.Marshal(out)
+	if err != nil {
+		log.Printf("snooze marshal: %v", err)
+		return
+	}
+	if err = os.WriteFile(e.snooze_file, data, 0o600); err != nil {
+		log.Printf("snooze save: %v", err)
+	}
 }
 
 // Stop shuts down the engine and waits for it to exit.

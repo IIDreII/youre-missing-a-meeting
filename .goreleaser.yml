@@ -36,12 +36,12 @@ builds:
 
 archives:
   - id: ymm-linux
-    builds: [ymm-linux]
+    ids: [ymm-linux]
     name_template: "ymm_{{.Version}}_{{.Os}}_{{.Arch}}"
     files: []
 
   - id: ymm-windows
-    builds: [ymm-windows]
+    ids: [ymm-windows]
     name_template: "ymm_{{.Version}}_{{.Os}}_{{.Arch}}"
     format_overrides:
       - goos: windows
