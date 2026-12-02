@@ -12,18 +12,21 @@ import (
 )
 
 const (
-	maxRetries      = 5
-	baseRetryDelay  = time.Second
-	maxRetryDelay   = 30 * time.Second
-	requestTimeout  = 15 * time.Second
+	maxRetries     = 5
+	maxRetryDelay  = 30 * time.Second
+	requestTimeout = 15 * time.Second
 )
+
+// initRetryDelay is the starting backoff for the retry loop.
+// Tests set this to a very small value to avoid slow sleeps.
+var initRetryDelay = time.Second
 
 // Send posts payload to the webhook described by cfg.
 // It retries on rate-limit (429) and server errors (5xx) with exponential
 // backoff, and gives up immediately on shutdown or non-retryable errors.
 func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
 	client := &http.Client{Timeout: requestTimeout}
-	delay := baseRetryDelay
+	delay := initRetryDelay
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
