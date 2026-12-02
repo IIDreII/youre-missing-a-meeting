@@ -16,6 +16,10 @@ type CalendarConfig struct {
 	ReminderMinutes []int // e.g. [15, 5, 1]; fires this many minutes before start
 	SkipFree        bool  // skip TRANSP:TRANSPARENT events
 	SkipAllDay      bool  // skip all-day events
+	// Auth credentials — at most one of BearerToken or Username/Password is used.
+	BearerToken string // sent as Authorization: Bearer <token>
+	Username    string // HTTP Basic Auth username
+	Password    string // HTTP Basic Auth password
 }
 
 // WebhookConfig holds settings for one outbound webhook.

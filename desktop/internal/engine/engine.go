@@ -219,7 +219,15 @@ func (e *Engine) tick(ctx context.Context) {
 func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 	var all []calendar.Meeting
 	for i, cal := range e.settings.Calendars {
-		data, err := calendar.Fetch(ctx, cal.URL)
+		var auth *calendar.FetchAuth
+		if cal.BearerToken != "" || cal.Username != "" {
+			auth = &calendar.FetchAuth{
+				BearerToken: cal.BearerToken,
+				Username:    cal.Username,
+				Password:    cal.Password,
+			}
+		}
+		data, err := calendar.Fetch(ctx, cal.URL, auth)
 		if err != nil {
 			return nil, fmt.Errorf("calendar %d: fetch failed", i+1)
 		}

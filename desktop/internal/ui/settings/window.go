@@ -152,12 +152,27 @@ func show_calendar_dialog(win fyne.Window, cal *config.CalendarConfig, title str
 	skip_all_day := widget.NewCheck("Skip all-day events", nil)
 	skip_all_day.SetChecked(cal.SkipAllDay)
 
+	bearer_entry := widget.NewPasswordEntry()
+	bearer_entry.SetPlaceHolder("Bearer token (optional)")
+	bearer_entry.SetText(cal.BearerToken)
+
+	user_entry := widget.NewEntry()
+	user_entry.SetPlaceHolder("Username (Basic Auth, optional)")
+	user_entry.SetText(cal.Username)
+
+	pass_entry := widget.NewPasswordEntry()
+	pass_entry.SetPlaceHolder("Password (Basic Auth, optional)")
+	pass_entry.SetText(cal.Password)
+
 	items := []*widget.FormItem{
 		widget.NewFormItem("URL", url_entry),
 		widget.NewFormItem("Name", name_entry),
 		widget.NewFormItem("Reminders (min)", reminder_entry),
 		widget.NewFormItem("", skip_free),
 		widget.NewFormItem("", skip_all_day),
+		widget.NewFormItem("Bearer token", bearer_entry),
+		widget.NewFormItem("Username", user_entry),
+		widget.NewFormItem("Password", pass_entry),
 	}
 
 	dialog.ShowForm(title, "Save", "Cancel", items, func(ok bool) {
@@ -173,6 +188,9 @@ func show_calendar_dialog(win fyne.Window, cal *config.CalendarConfig, title str
 		}
 		cal.SkipFree = skip_free.Checked
 		cal.SkipAllDay = skip_all_day.Checked
+		cal.BearerToken = strings.TrimSpace(bearer_entry.Text)
+		cal.Username = strings.TrimSpace(user_entry.Text)
+		cal.Password = pass_entry.Text
 		on_done()
 	}, win)
 }
@@ -186,7 +204,7 @@ func do_test_fetch(win fyne.Window, raw_url string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
-		data, err := calendar.Fetch(ctx, raw_url)
+		data, err := calendar.Fetch(ctx, raw_url, nil)
 		if err != nil {
 			prog.Hide()
 			dialog.ShowError(fmt.Errorf("fetch failed: %v", err), win)

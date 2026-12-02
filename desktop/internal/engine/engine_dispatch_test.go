@@ -1,0 +1,119 @@
+package engine
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
+)
+
+// ics for a meeting that fires a reminder immediately (now inside the late window).
+func ics_reminder_now() string {
+	// Meeting 1 minute from now, late window 10 min → fireAt (5 min before) is 4 min ago.
+	start := time.Now().UTC().Add(1 * time.Minute)
+	end := start.Add(30 * time.Minute)
+	const fmt_dt = "20060102T150405Z"
+	return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" +
+		"BEGIN:VEVENT\r\n" +
+		"UID:dispatch-test@test\r\n" +
+		"SUMMARY:Dispatch Test\r\n" +
+		"DTSTART:" + start.Format(fmt_dt) + "\r\n" +
+		"DTEND:" + end.Format(fmt_dt) + "\r\n" +
+		"END:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+}
+
+func TestDispatch_WebhookFired(t *testing.T) {
+	webhook_hit := make(chan struct{}, 1)
+	webhook_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case webhook_hit <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer webhook_srv.Close()
+
+	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(ics_reminder_now()))
+	}))
+	defer cal_srv.Close()
+
+	s, _ := calendar.LoadState(t.TempDir())
+	settings := config.Settings{
+		CheckIntervalSeconds: 1,
+		LateWindowMinutes:    10,
+		DesktopNotifications: false,
+		Calendars: []config.CalendarConfig{
+			{URL: cal_srv.URL, ReminderMinutes: []int{5}},
+		},
+		Webhooks: []config.WebhookConfig{
+			{URL: webhook_srv.URL, Format: config.FormatJSON},
+		},
+	}
+
+	e := New(settings, s, nil, "")
+	e.Start()
+
+	select {
+	case <-webhook_hit:
+		// good
+	case <-time.After(2 * time.Second):
+		t.Error("webhook was not called within 2 seconds")
+	}
+
+	e.Stop()
+}
+
+func TestDispatch_ExpiredSnoozeCleared(t *testing.T) {
+	notified := make(chan struct{}, 1)
+	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(ics_reminder_now()))
+	}))
+	defer cal_srv.Close()
+
+	s, _ := calendar.LoadState(t.TempDir())
+	settings := config.Settings{
+		CheckIntervalSeconds: 1,
+		LateWindowMinutes:    10,
+		DesktopNotifications: true,
+		Calendars: []config.CalendarConfig{
+			{URL: cal_srv.URL, ReminderMinutes: []int{5}},
+		},
+	}
+
+	notify_fn := func(title, body string) {
+		select {
+		case notified <- struct{}{}:
+		default:
+		}
+	}
+
+	e := New(settings, s, notify_fn, "")
+	// Set a snooze that has already expired — it should be cleared during dispatch.
+	e.snoozeMu.Lock()
+	e.snoozed["dispatch-test@test"] = time.Now().Add(-1 * time.Minute)
+	e.snoozeMu.Unlock()
+
+	e.Start()
+
+	select {
+	case <-notified:
+		// Good — expired snooze was cleared and notification fired.
+	case <-time.After(2 * time.Second):
+		t.Error("notification should fire after expired snooze is cleared")
+	}
+
+	e.Stop()
+
+	// Verify the expired snooze entry was removed.
+	e.snoozeMu.Lock()
+	_, still_there := e.snoozed["dispatch-test@test"]
+	e.snoozeMu.Unlock()
+	if still_there {
+		t.Error("expired snooze entry should have been removed from map")
+	}
+}

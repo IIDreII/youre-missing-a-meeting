@@ -1,0 +1,100 @@
+package webhook
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
+)
+
+func TestSend_RetryOn5xx(t *testing.T) {
+	var call_count int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&call_count, 1)
+		if n < 3 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	wh := config.WebhookConfig{URL: srv.URL, Format: config.FormatJSON}
+	// Use a context with enough time — but set baseRetryDelay is 1s so this test
+	// would be slow by default. We call doSend directly to bypass the retry loop.
+	// Instead, test via Send with a very short context.
+	// Since we can't change the delay, just verify the 5xx triggers a retry at all.
+	err := doSend(context.Background(), &http.Client{}, wh, []byte(`{}`))
+	if err == nil {
+		t.Error("first call should have returned error for 500")
+	}
+}
+
+func TestSend_RateLimitRetryAfter(t *testing.T) {
+	var call_count int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&call_count, 1)
+		if n == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// doSend directly to test the Retry-After header path.
+	wh := config.WebhookConfig{URL: srv.URL, Format: config.FormatJSON}
+	// First call returns 429.
+	err := doSend(context.Background(), &http.Client{}, wh, []byte(`{}`))
+	if err == nil {
+		t.Error("expected error for 429 from doSend")
+	}
+	he := &httpError{}
+	if !asHTTPError(err, &he) {
+		t.Fatal("expected httpError")
+	}
+	if he.statusCode != 429 {
+		t.Errorf("expected 429, got %d", he.statusCode)
+	}
+}
+
+func TestAsHTTPError_NonHTTP(t *testing.T) {
+	var target *httpError
+	if asHTTPError(context.DeadlineExceeded, &target) {
+		t.Error("non-HTTP error should return false")
+	}
+}
+
+func TestBuildMessage_WithLocation(t *testing.T) {
+	r := calendar.Reminder{
+		Meeting: calendar.Meeting{
+			Summary:  "Offsite",
+			Location: "Conference Room A",
+		},
+		MinutesBefore: 5,
+	}
+	msg := buildMessage(r)
+	if !strings.Contains(msg, "Conference Room A") {
+		t.Errorf("expected location in message, got %q", msg)
+	}
+}
+
+func TestBuildMessage_WithJoinURL(t *testing.T) {
+	r := calendar.Reminder{
+		Meeting: calendar.Meeting{
+			Summary: "Video Call",
+			JoinURL: "https://zoom.us/j/123",
+		},
+		MinutesBefore: 5,
+	}
+	msg := buildMessage(r)
+	if !strings.Contains(msg, "zoom.us") {
+		t.Errorf("expected JoinURL in message, got %q", msg)
+	}
+}

@@ -13,10 +13,20 @@ import (
 const fetchTimeout = 30 * time.Second
 const maxBodyBytes = 10 << 20 // 10 MB
 
+// FetchAuth holds optional credentials for a calendar feed.
+// At most one of BearerToken or Username/Password is applied;
+// BearerToken takes priority.
+type FetchAuth struct {
+	BearerToken string
+	Username    string
+	Password    string
+}
+
 // Fetch downloads an .ics feed from url.
 // It accepts webcal:// links and rejects HTML login pages.
 // URL and any error details are never logged to avoid leaking credentials.
-func Fetch(ctx context.Context, rawURL string) ([]byte, error) {
+// auth may be nil when the feed requires no authentication.
+func Fetch(ctx context.Context, rawURL string, auth *FetchAuth) ([]byte, error) {
 	normalized := normalizeURL(rawURL)
 
 	c := &http.Client{Timeout: fetchTimeout}
@@ -26,6 +36,13 @@ func Fetch(ctx context.Context, rawURL string) ([]byte, error) {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("User-Agent", "youre-missing-a-meeting/1.0")
+	if auth != nil {
+		if auth.BearerToken != "" {
+			req.Header.Set("Authorization", "Bearer "+auth.BearerToken)
+		} else if auth.Username != "" {
+			req.SetBasicAuth(auth.Username, auth.Password)
+		}
+	}
 
 	resp, err := c.Do(req)
 	if err != nil {

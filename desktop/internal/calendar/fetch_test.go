@@ -1,0 +1,160 @@
+package calendar
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestNormalizeURL(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"webcal://example.com/cal.ics", "https://example.com/cal.ics"},
+		{"https://example.com/cal.ics", "https://example.com/cal.ics"},
+		{"http://example.com/cal.ics", "http://example.com/cal.ics"},
+		{"webcal://host/path?token=x", "https://host/path?token=x"},
+	}
+	for _, c := range cases {
+		got := normalizeURL(c.in)
+		if got != c.want {
+			t.Errorf("normalizeURL(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestIsHTMLPage(t *testing.T) {
+	cases := []struct {
+		body string
+		want bool
+	}{
+		{"<!doctype html><html>", true},
+		{"<!DOCTYPE HTML><html>", true},
+		{"<html><head>", true},
+		{"BEGIN:VCALENDAR\r\n", false},
+		{"", false},
+		{"   <!doctype html>", true},
+	}
+	for _, c := range cases {
+		got := isHTMLPage([]byte(c.body))
+		if got != c.want {
+			t.Errorf("isHTMLPage(%q) = %v, want %v", c.body, got, c.want)
+		}
+	}
+}
+
+func TestMin(t *testing.T) {
+	if min(3, 5) != 3 {
+		t.Error("min(3,5) should be 3")
+	}
+	if min(5, 3) != 3 {
+		t.Error("min(5,3) should be 3")
+	}
+	if min(4, 4) != 4 {
+		t.Error("min(4,4) should be 4")
+	}
+}
+
+func TestFetch_OK(t *testing.T) {
+	body := "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	got, err := Fetch(context.Background(), srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != body {
+		t.Errorf("unexpected body: %q", string(got))
+	}
+}
+
+func TestFetch_HTMLReject(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<!doctype html><html><body>login</body></html>"))
+	}))
+	defer srv.Close()
+
+	_, err := Fetch(context.Background(), srv.URL, nil)
+	if err == nil {
+		t.Error("expected error for HTML response")
+	}
+}
+
+func TestFetch_NonOKStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	_, err := Fetch(context.Background(), srv.URL, nil)
+	if err == nil {
+		t.Error("expected error for 401 status")
+	}
+}
+
+func TestFetch_BearerAuth(t *testing.T) {
+	var got_header string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got_header = r.Header.Get("Authorization")
+		w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
+	}))
+	defer srv.Close()
+
+	_, err := Fetch(context.Background(), srv.URL, &FetchAuth{BearerToken: "mytoken"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got_header != "Bearer mytoken" {
+		t.Errorf("expected Authorization: Bearer mytoken, got %q", got_header)
+	}
+}
+
+func TestFetch_BasicAuth(t *testing.T) {
+	var got_user, got_pass string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got_user, got_pass, _ = r.BasicAuth()
+		w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
+	}))
+	defer srv.Close()
+
+	_, err := Fetch(context.Background(), srv.URL, &FetchAuth{Username: "alice", Password: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got_user != "alice" || got_pass != "secret" {
+		t.Errorf("expected alice/secret, got %q/%q", got_user, got_pass)
+	}
+}
+
+func TestFetch_BearerTakesPriorityOverBasic(t *testing.T) {
+	var got_header string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got_header = r.Header.Get("Authorization")
+		w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
+	}))
+	defer srv.Close()
+
+	_, err := Fetch(context.Background(), srv.URL, &FetchAuth{
+		BearerToken: "tok",
+		Username:    "user",
+		Password:    "pass",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got_header != "Bearer tok" {
+		t.Errorf("bearer should take priority, got %q", got_header)
+	}
+}
+
+func TestFetch_WebcalURL(t *testing.T) {
+	// normalizeURL converts webcal:// → https://, so we can only test the
+	// normalization step in isolation here; end-to-end against an http test
+	// server is not useful because the scheme will be rewritten to https.
+	got := normalizeURL("webcal://example.com/cal.ics")
+	if got != "https://example.com/cal.ics" {
+		t.Errorf("normalizeURL(webcal) = %q, want https://example.com/cal.ics", got)
+	}
+}
