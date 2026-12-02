@@ -47,12 +47,12 @@ func Validate(s Settings) []error {
 			}
 		}
 		switch w.Format {
-		case FormatJSON, FormatDiscord, FormatSlack:
+		case FormatJSON, FormatDiscord, FormatSlack, FormatNtfy:
 			// valid
 		case "":
 			// allowed; defaults to json
 		default:
-			add("%s: unknown format %q (use json, discord, or slack)", label, w.Format)
+			add("%s: unknown format %q (use json, discord, slack, or ntfy)", label, w.Format)
 		}
 		for _, idx := range w.Calendars {
 			if idx < 1 || idx > len(s.Calendars) {
