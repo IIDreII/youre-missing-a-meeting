@@ -18,6 +18,15 @@ import (
 // after the last alert fires before reverting to the normal icon.
 const alert_duration = 5 * time.Minute
 
+// icon_state is which of the tray icons is showing.
+type icon_state int
+
+const (
+	icon_normal icon_state = iota
+	icon_alerted
+	icon_paused
+)
+
 // Manager owns the system-tray icon and menu.
 // On non-desktop platforms (or when the driver does not support trays)
 // all methods become no-ops so the app can still run.
@@ -28,8 +37,8 @@ type Manager struct {
 	on_settings    func()
 	mu             sync.Mutex
 	last_alert_at  time.Time
-	icon_alerted   bool   // which icon the tray currently shows
-	update_version string // non-empty when a newer release is available
+	icon_shown     icon_state // which icon the tray currently shows
+	update_version string     // non-empty when a newer release is available
 }
 
 // New creates a Manager, sets the tray icon and builds the initial menu.
@@ -115,14 +124,7 @@ func (m *Manager) rebuild() {
 	update_ver := m.update_version
 	m.mu.Unlock()
 
-	if is_alerted != m.icon_alerted {
-		m.icon_alerted = is_alerted
-		if is_alerted {
-			m.deskApp.SetSystemTrayIcon(assets.IconAlerted())
-		} else {
-			m.deskApp.SetSystemTrayIcon(assets.IconNormal())
-		}
-	}
+	m.set_icon(tray_icon(is_paused, is_alerted))
 
 	header := next_meeting_header(m.eng.UpcomingMeetings(), time.Now())
 	header.Disabled = true
@@ -165,6 +167,35 @@ func (m *Manager) rebuild() {
 	items = append(items, fyne.NewMenuItem("Quit", m.fyneApp.Quit))
 
 	m.deskApp.SetSystemTrayMenu(fyne.NewMenu("", items...))
+}
+
+// tray_icon picks the icon for the current state. Paused wins over alerted:
+// no alerts fire while paused, so the paused state is what the user needs
+// to see.
+func tray_icon(is_paused, is_alerted bool) icon_state {
+	if is_paused {
+		return icon_paused
+	}
+	if is_alerted {
+		return icon_alerted
+	}
+	return icon_normal
+}
+
+// set_icon swaps the tray icon when the state changes. Main goroutine only.
+func (m *Manager) set_icon(state icon_state) {
+	if state == m.icon_shown {
+		return
+	}
+	m.icon_shown = state
+	switch state {
+	case icon_paused:
+		m.deskApp.SetSystemTrayIcon(assets.IconPaused())
+	case icon_alerted:
+		m.deskApp.SetSystemTrayIcon(assets.IconAlerted())
+	default:
+		m.deskApp.SetSystemTrayIcon(assets.IconNormal())
+	}
 }
 
 func (m *Manager) meeting_items() []*fyne.MenuItem {
@@ -252,16 +283,21 @@ func conflicts(m calendar.Meeting, all []calendar.Meeting) bool {
 }
 
 func meeting_label(m calendar.Meeting, now time.Time) string {
-	diff := m.Start.Sub(now)
-	var when string
-	if diff < time.Minute {
-		when = "now"
-	} else if diff < time.Hour {
-		when = fmt.Sprintf("in %dm", int(diff.Minutes()))
-	} else {
-		when = m.Start.Format("3:04 PM")
+	return fmt.Sprintf("%s — %s", countdown(m.Start, now), truncate(m.Summary, 30))
+}
+
+// countdown is the "when" part of a menu label. It rounds the same way as
+// reminder titles ("Meeting in 6 min" shows as "in 6m"), and switches to the
+// clock time an hour or more out.
+func countdown(start, now time.Time) string {
+	mins := calendar.MinutesUntil(start, now)
+	if mins < 1 {
+		return "now"
 	}
-	return fmt.Sprintf("%s — %s", when, truncate(m.Summary, 30))
+	if mins < 60 {
+		return fmt.Sprintf("in %dm", mins)
+	}
+	return start.Format("3:04 PM")
 }
 
 // truncate shortens s to at most max characters, counting runes so that
@@ -301,14 +337,6 @@ func next_meeting_header(all []calendar.Meeting, now time.Time) *fyne.MenuItem {
 	if soonest == nil {
 		return fyne.NewMenuItem("No upcoming meetings", nil)
 	}
-	diff := soonest.Start.Sub(now)
-	var when string
-	if diff < time.Minute {
-		when = "now"
-	} else if diff < time.Hour {
-		when = fmt.Sprintf("in %dm", int(diff.Minutes()))
-	} else {
-		when = soonest.Start.Format("3:04 PM")
-	}
+	when := countdown(soonest.Start, now)
 	return fyne.NewMenuItem(fmt.Sprintf("Next: %s (%s)", truncate(soonest.Summary, 28), when), nil)
 }

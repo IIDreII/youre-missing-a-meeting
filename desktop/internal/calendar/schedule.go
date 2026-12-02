@@ -29,7 +29,7 @@ type Reminder struct {
 // delivered late should not claim "in 15 min" three minutes before the start).
 func (r Reminder) Title(now time.Time) string {
 	until := r.Meeting.Start.Sub(now)
-	mins := int((until + 30*time.Second) / time.Minute)
+	mins := MinutesUntil(r.Meeting.Start, now)
 	switch {
 	case until >= 30*time.Second:
 		return fmt.Sprintf("Meeting in %d min", mins)
@@ -38,6 +38,13 @@ func (r Reminder) Title(now time.Time) string {
 	default:
 		return fmt.Sprintf("Meeting started %d min ago", int(-until/time.Minute))
 	}
+}
+
+// MinutesUntil returns the time from now until start rounded to the nearest
+// minute. Reminder titles and the tray menu both count down with it, so a
+// notification and the menu opened beside it never disagree.
+func MinutesUntil(start, now time.Time) int {
+	return int((start.Sub(now) + 30*time.Second) / time.Minute)
 }
 
 // PendingReminders returns reminders that should fire now.

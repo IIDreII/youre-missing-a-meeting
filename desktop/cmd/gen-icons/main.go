@@ -15,14 +15,27 @@ var (
 	col_dark_indigo = color.NRGBA{R: 55, G: 48, B: 163, A: 255}
 	col_white       = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 	col_orange      = color.NRGBA{R: 249, G: 115, B: 22, A: 255}
+	col_grey        = color.NRGBA{R: 156, G: 163, B: 175, A: 255}
+	col_dark_grey   = color.NRGBA{R: 107, G: 114, B: 128, A: 255}
+	col_amber       = color.NRGBA{R: 245, G: 158, B: 11, A: 255}
+)
+
+// icon_style selects the tray icon variant.
+type icon_style int
+
+const (
+	style_normal  icon_style = iota
+	style_alerted            // orange alert dot
+	style_paused             // greyed out, amber pause badge
 )
 
 func main() {
 	if err := os.MkdirAll("internal/assets", 0o755); err != nil {
 		panic(err)
 	}
-	save_png("internal/assets/icon_normal.png", calendar_icon(64, false))
-	save_png("internal/assets/icon_alerted.png", calendar_icon(64, true))
+	save_png("internal/assets/icon_normal.png", calendar_icon(64, style_normal))
+	save_png("internal/assets/icon_alerted.png", calendar_icon(64, style_alerted))
+	save_png("internal/assets/icon_paused.png", calendar_icon(64, style_paused))
 	save_png("Icon.png", app_icon(1024))
 }
 
@@ -39,16 +52,24 @@ func save_png(path string, img image.Image) {
 
 // calendar_icon draws a flat calendar icon on a transparent background.
 // Coordinates are defined in a 32-unit space and scaled by size/32.
-// badge=true adds an orange alert dot in the top-right corner.
-func calendar_icon(size int, badge bool) *image.NRGBA {
+// style_alerted adds an orange alert dot in the top-right corner;
+// style_paused greys the calendar out and puts a pause badge there instead.
+func calendar_icon(size int, style icon_style) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	k := float64(size) / 32.0
 
-	// Calendar body (rounded rect, indigo fill)
-	fill_rrect(img, 3*k, 4.5*k, 29*k, 29.5*k, 2.5*k, col_indigo)
+	body := col_indigo
+	header := col_dark_indigo
+	if style == style_paused {
+		body = col_grey
+		header = col_dark_grey
+	}
+
+	// Calendar body (rounded rect)
+	fill_rrect(img, 3*k, 4.5*k, 29*k, 29.5*k, 2.5*k, body)
 
 	// Header bar: top 25% of body, top corners rounded, darker shade
-	fill_rrect_top(img, 3*k, 4.5*k, 29*k, 12*k, 2.5*k, col_dark_indigo)
+	fill_rrect_top(img, 3*k, 4.5*k, 29*k, 12*k, 2.5*k, header)
 
 	// Binding rings: white circles sitting on the top edge of the calendar
 	fill_circle(img, 10*k, 4.5*k, 1.8*k, col_white)
@@ -63,9 +84,15 @@ func calendar_icon(size int, badge bool) *image.NRGBA {
 		}
 	}
 
-	// Orange badge dot (alert indicator)
-	if badge {
+	switch style {
+	case style_alerted:
+		// Orange badge dot (alert indicator)
 		fill_circle(img, 27*k, 6*k, 4.5*k, col_orange)
+	case style_paused:
+		// Amber badge with two white pause bars
+		fill_circle(img, 27*k, 6*k, 4.5*k, col_amber)
+		fill_rect_f(img, 24.5*k, 3.5*k, 26*k, 8.5*k, col_white)
+		fill_rect_f(img, 28*k, 3.5*k, 29.5*k, 8.5*k, col_white)
 	}
 
 	return img

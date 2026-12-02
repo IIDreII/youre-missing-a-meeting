@@ -19,3 +19,12 @@ func IconNormal() fyne.Resource {
 func IconAlerted() fyne.Resource {
 	return fyne.NewStaticResource("icon_alerted.png", icon_alerted_data)
 }
+
+//go:embed icon_paused.png
+var icon_paused_data []byte
+
+// IconPaused is shown while alerts are paused, so the state is visible
+// without opening the menu.
+func IconPaused() fyne.Resource {
+	return fyne.NewStaticResource("icon_paused.png", icon_paused_data)
+}

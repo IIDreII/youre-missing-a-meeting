@@ -1,8 +1,12 @@
 package tray
 
 import (
+	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
 )
 
 func TestTruncate(t *testing.T) {
@@ -23,6 +27,60 @@ func TestTruncate(t *testing.T) {
 		}
 		if !utf8.ValidString(got) {
 			t.Errorf("truncate(%q, %d) produced invalid UTF-8", c.in, c.max)
+		}
+	}
+}
+
+func TestCountdown(t *testing.T) {
+	start := time.Date(2026, 12, 2, 20, 22, 0, 0, time.UTC)
+	cases := []struct {
+		until time.Duration
+		want  string
+	}{
+		{5*time.Minute + 37*time.Second, "in 6m"},
+		{5*time.Minute + 29*time.Second, "in 5m"},
+		{50 * time.Second, "in 1m"},
+		{20 * time.Second, "now"},
+		{-10 * time.Minute, "now"},
+		{59*time.Minute + 20*time.Second, "in 59m"},
+		{59*time.Minute + 40*time.Second, "8:22 PM"},
+	}
+	for _, c := range cases {
+		got := countdown(start, start.Add(-c.until))
+		if got != c.want {
+			t.Errorf("countdown with %v left = %q, want %q", c.until, got, c.want)
+		}
+	}
+}
+
+// The tray menu and the notification opened beside it must show the same
+// number of minutes.
+func TestCountdown_MatchesReminderTitle(t *testing.T) {
+	start := time.Date(2026, 12, 2, 20, 22, 0, 0, time.UTC)
+	r := calendar.Reminder{Meeting: calendar.Meeting{Start: start}, MinutesBefore: 15}
+	for secs := 30; secs < 3570; secs += 7 {
+		now := start.Add(-time.Duration(secs) * time.Second)
+		title := strings.TrimPrefix(r.Title(now), "Meeting in ")
+		menu := strings.TrimPrefix(countdown(start, now), "in ")
+		if strings.TrimSuffix(title, " min") != strings.TrimSuffix(menu, "m") {
+			t.Fatalf("%ds before start: notification %q, menu %q", secs, r.Title(now), countdown(start, now))
+		}
+	}
+}
+
+func TestTrayIcon(t *testing.T) {
+	cases := []struct {
+		paused, alerted bool
+		want            icon_state
+	}{
+		{false, false, icon_normal},
+		{false, true, icon_alerted},
+		{true, false, icon_paused},
+		{true, true, icon_paused},
+	}
+	for _, c := range cases {
+		if got := tray_icon(c.paused, c.alerted); got != c.want {
+			t.Errorf("tray_icon(paused=%v, alerted=%v) = %v, want %v", c.paused, c.alerted, got, c.want)
 		}
 	}
 }
