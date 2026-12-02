@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 // releasesAPI is the GitHub releases endpoint. Tests override this to use a local server.
@@ -46,13 +48,14 @@ func latestTagFromURL(api_url string) (string, error) {
 	return body.TagName, nil
 }
 
-// IsNewer reports whether latest is a different release version than current.
-// current is the value of the version ldflags variable (e.g. "1.2.3" or "dev").
+// IsNewer reports whether latest is a strictly newer semantic version than
+// current. current is the version ldflags variable (e.g. "1.2.3" or "dev");
+// anything that is not a valid version never triggers an update.
 func IsNewer(latest, current string) bool {
-	if latest == "" || current == "dev" || current == "" {
+	latest_v := "v" + strings.TrimPrefix(latest, "v")
+	current_v := "v" + strings.TrimPrefix(current, "v")
+	if !semver.IsValid(latest_v) || !semver.IsValid(current_v) {
 		return false
 	}
-	latest_clean := strings.TrimPrefix(latest, "v")
-	current_clean := strings.TrimPrefix(current, "v")
-	return latest_clean != current_clean
+	return semver.Compare(latest_v, current_v) > 0
 }
