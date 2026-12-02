@@ -120,3 +120,71 @@ func TestDailyAgenda_ManyMeetings(t *testing.T) {
 
 	e.Stop()
 }
+
+// TestDailyAgenda_NilNotify verifies that run_daily_agenda does not panic when
+// the engine was created with a nil notify function. The goroutine must reach
+// the notify guard (e.notify != nil) and silently skip sending.
+func TestDailyAgenda_NilNotify(t *testing.T) {
+	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(ics_many_meetings_today()))
+	}))
+	defer cal_srv.Close()
+
+	s, _ := calendar.LoadState(t.TempDir())
+	fire_at := time.Now().Add(300 * time.Millisecond).UTC()
+
+	settings := config.Settings{
+		CheckIntervalSeconds: 1,
+		LateWindowMinutes:    2,
+		DailyAgendaEnabled:   true,
+		DailyAgendaTime:      fire_at.Format("15:04"),
+		Calendars: []config.CalendarConfig{
+			{URL: cal_srv.URL, ReminderMinutes: []int{5}},
+		},
+	}
+
+	e := New(settings, s, nil, "")
+	e.Start()
+	time.Sleep(1 * time.Second)
+	e.Stop()
+}
+
+// TestDailyAgenda_DoubleFire verifies the same-day guard: once agendaSentDay is
+// set for a day, the notification is not re-sent even if the fire time is reached again.
+func TestDailyAgenda_DoubleFire(t *testing.T) {
+	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(ics_many_meetings_today()))
+	}))
+	defer cal_srv.Close()
+
+	s, _ := calendar.LoadState(t.TempDir())
+	fire_at := time.Now().Add(300 * time.Millisecond).UTC()
+
+	settings := config.Settings{
+		CheckIntervalSeconds: 1,
+		LateWindowMinutes:    2,
+		DailyAgendaEnabled:   true,
+		DailyAgendaTime:      fire_at.Format("15:04"),
+		Calendars: []config.CalendarConfig{
+			{URL: cal_srv.URL, ReminderMinutes: []int{5}},
+		},
+	}
+
+	count := 0
+	notify_fn := func(title, body string) {
+		if title == "Your day at a glance" {
+			count++
+		}
+	}
+
+	e := New(settings, s, notify_fn, "")
+	// Pre-set agendaSentDay to today so the first fire hits the duplicate guard.
+	e.agendaSentDay = fire_at.YearDay()
+	e.Start()
+	time.Sleep(1 * time.Second)
+	e.Stop()
+
+	if count > 0 {
+		t.Errorf("expected 0 notifications due to double-fire guard, got %d", count)
+	}
+}
