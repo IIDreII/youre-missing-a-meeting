@@ -64,7 +64,7 @@ func build_content(a fyne.App, win fyne.Window, s *state, on_save OnSaveFunc, re
 	tabs := container.NewAppTabs(
 		container.NewTabItem("Calendars", cal_scroll),
 		container.NewTabItem("Webhooks", wh_scroll),
-		container.NewTabItemWithIcon("General", theme.SettingsIcon(), build_general_tab(a, s)),
+		container.NewTabItemWithIcon("General", theme.SettingsIcon(), build_general_tab(a, win, s)),
 	)
 
 	save_btn := widget.NewButton("Save", func() {
@@ -555,7 +555,7 @@ func do_test_webhook(win fyne.Window, wh config.WebhookConfig) {
 
 // ---- General tab ---------------------------------------------------------
 
-func build_general_tab(a fyne.App, s *state) *fyne.Container {
+func build_general_tab(a fyne.App, win fyne.Window, s *state) *fyne.Container {
 	desktop_check := widget.NewCheck("Desktop notifications", func(v bool) {
 		s.cfg.DesktopNotifications = v
 	})
@@ -581,6 +581,13 @@ func build_general_tab(a fyne.App, s *state) *fyne.Container {
 	agenda_row := container.NewBorder(nil, nil, nil, agenda_time_entry, agenda_check)
 
 	test_btn := widget.NewButton("Send test notification", func() {
+		// Runs on the UI goroutine (button callback), so the error dialog in
+		// the recover handler is safe to show from here.
+		defer func() {
+			if r := recover(); r != nil {
+				dialog.ShowError(fmt.Errorf("notification failed: %v", r), win)
+			}
+		}()
 		a.SendNotification(&fyne.Notification{
 			Title:   "You're Missing a Meeting",
 			Content: "Notifications are working correctly.",
