@@ -118,6 +118,14 @@ func TestParseMissingUID(t *testing.T) {
 	}
 }
 
+// Parse returns an error for completely invalid ICS bytes.
+func TestParse_InvalidICS(t *testing.T) {
+	_, err := Parse([]byte("not ics content at all"), 0)
+	if err == nil {
+		t.Error("expected error for invalid ICS content")
+	}
+}
+
 func testdataDir() string {
 	return filepath.Join("..", "..", "..", "testdata")
 }

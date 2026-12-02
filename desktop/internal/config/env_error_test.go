@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -84,6 +86,42 @@ func TestLoadSettings_ReadError(t *testing.T) {
 	}
 	if s.CheckIntervalSeconds <= 0 {
 		t.Error("expected default settings for missing file")
+	}
+}
+
+// LoadSettings returns an error when the file exists but is not readable.
+func TestLoadSettings_PermissionError(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("KEY=value\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(path, 0o600)
+
+	_, _, err := LoadSettings(path)
+	if err == nil {
+		t.Error("expected error for unreadable settings file")
+	}
+}
+
+// saveAtomic fails when the directory is read-only (CreateTemp fails).
+func TestSaveAtomic_ReadOnlyDir(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+
+	ef := NewEnvFile()
+	err := ef.saveAtomic(filepath.Join(dir, ".env"))
+	if err == nil {
+		t.Error("expected error saving to read-only directory")
 	}
 }
 

@@ -109,6 +109,44 @@ func TestLoadState_CorruptFile(t *testing.T) {
 	}
 }
 
+// save() should return an error when the target directory is not writable.
+func TestState_Save_ReadOnlyDir(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores chmod restrictions")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+
+	s := &State{
+		path:    dir + "/state.json",
+		entries: map[string]stateEntry{stateKey("x", 5): {SentAt: time.Now()}},
+	}
+	if err := s.save(); err == nil {
+		t.Error("expected error saving to read-only directory")
+	}
+}
+
+// LoadState returns an error when the file exists but is not readable.
+func TestLoadState_UnreadableFile(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores chmod restrictions")
+	}
+	dir := t.TempDir()
+	path := dir + "/state.json"
+	if err := os.WriteFile(path, []byte("{}"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(path, 0o600)
+
+	_, err := LoadState(dir)
+	if err == nil {
+		t.Error("expected error for unreadable state file")
+	}
+}
+
 func TestStateKey(t *testing.T) {
 	k := stateKey("my-uid", 10)
 	if k != "my-uid::10" {

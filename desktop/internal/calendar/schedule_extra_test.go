@@ -93,6 +93,22 @@ func TestPendingReminders_SkipAllDay(t *testing.T) {
 	}
 }
 
+func TestPendingReminders_SkipFree(t *testing.T) {
+	now := time.Date(2026, 1, 1, 9, 55, 0, 0, time.UTC)
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	meetings := []Meeting{
+		{UID: "sf1", Start: start, End: start.Add(time.Hour), ShowAs: ShowAsFree},
+	}
+	settings := config.Settings{
+		Calendars:         []config.CalendarConfig{{ReminderMinutes: []int{5}, SkipFree: true}},
+		LateWindowMinutes: 10,
+	}
+	reminders := PendingReminders(meetings, now, settings, func(string, int) bool { return false })
+	if len(reminders) != 0 {
+		t.Errorf("expected 0 reminders for free event with SkipFree, got %d", len(reminders))
+	}
+}
+
 func TestPendingReminders_FallbackCalendarIdx(t *testing.T) {
 	// CalendarIdx out of bounds — should use fallback config (5 min reminder)
 	now := time.Date(2026, 1, 1, 9, 55, 0, 0, time.UTC)

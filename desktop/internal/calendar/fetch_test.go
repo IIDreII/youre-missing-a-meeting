@@ -149,6 +149,14 @@ func TestFetch_BearerTakesPriorityOverBasic(t *testing.T) {
 	}
 }
 
+// Fetch returns an error when the server is unreachable (network error).
+func TestFetch_NetworkError(t *testing.T) {
+	_, err := Fetch(context.Background(), "http://127.0.0.1:1/cal.ics", nil)
+	if err == nil {
+		t.Error("expected error for unreachable server")
+	}
+}
+
 func TestFetch_WebcalURL(t *testing.T) {
 	// normalizeURL converts webcal:// → https://, so we can only test the
 	// normalization step in isolation here; end-to-end against an http test

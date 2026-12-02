@@ -100,6 +100,31 @@ func TestDispatch_WebhookCalendarIdxFiltered(t *testing.T) {
 	}
 }
 
+// dispatch skips everything (notification + webhook) when meeting is actively snoozed.
+func TestDispatch_ActiveSnooze_SkipsNotification(t *testing.T) {
+	notified := false
+	notify_fn := func(title, body string) { notified = true }
+
+	s := test_state(t)
+	settings := test_settings()
+	settings.DesktopNotifications = true
+	e := New(settings, s, notify_fn, "")
+
+	e.snoozeMu.Lock()
+	e.snoozed["uid-snoozed"] = time.Now().Add(10 * time.Minute)
+	e.snoozeMu.Unlock()
+
+	r := calendar.Reminder{
+		Meeting:       calendar.Meeting{UID: "uid-snoozed", Summary: "Snoozed Meeting"},
+		MinutesBefore: 5,
+	}
+	e.dispatch(context.Background(), r)
+
+	if notified {
+		t.Error("notification must not fire for an actively snoozed meeting")
+	}
+}
+
 // --- fetchAll with auth ---
 
 func TestFetchAll_WithBearerAuth(t *testing.T) {

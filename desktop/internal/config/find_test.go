@@ -84,6 +84,25 @@ func TestStateDir_ReturnsDir(t *testing.T) {
 	}
 }
 
+// When XDG_CONFIG_HOME is unset on Linux, settingsDir falls back to HOME/.config/<app>.
+func TestSettingsDir_XDGFallback(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG fallback only applies on Linux")
+	}
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", dir)
+
+	got, err := settingsDir()
+	if err != nil {
+		t.Fatalf("settingsDir() error: %v", err)
+	}
+	want := filepath.Join(dir, ".config", appName)
+	if got != want {
+		t.Errorf("settingsDir() = %q, want %q", got, want)
+	}
+}
+
 // hasSuffix returns true when s ends with suffix (using path separator).
 func hasSuffix(s, suffix string) bool {
 	if len(s) < len(suffix) {

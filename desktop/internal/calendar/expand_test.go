@@ -54,6 +54,46 @@ func TestMovedOccurrence(t *testing.T) {
 	}
 }
 
+// expandMaster with an unparseable RRULE returns the master as a single event.
+func TestExpandMaster_InvalidRRule(t *testing.T) {
+	master := rawEvent{
+		uid:     "bad-rrule@test",
+		summary: "Bad RRule",
+		rrule:   "FREQ=NOTAFREQ",
+		start:   time.Now().Add(time.Hour),
+		end:     time.Now().Add(2 * time.Hour),
+	}
+	result := expandMaster(master, time.Now().Add(-time.Hour), time.Now().Add(10*24*time.Hour))
+	if len(result) != 1 {
+		t.Fatalf("expected 1 event for invalid RRULE, got %d", len(result))
+	}
+	if result[0].uid != master.uid {
+		t.Errorf("uid = %q, want %q", result[0].uid, master.uid)
+	}
+}
+
+// expandRecurrences emits overrides whose master was not present in the feed.
+func TestExpandRecurrences_OrphanOverride(t *testing.T) {
+	start := time.Now().Add(time.Hour)
+	orphan := rawEvent{
+		uid:          "orphan@test",
+		summary:      "Orphan Override",
+		start:        start.Add(7 * 24 * time.Hour),
+		end:          start.Add(7*24*time.Hour + time.Hour),
+		recurrenceID: start,
+	}
+	result := expandRecurrences([]rawEvent{orphan})
+	found := false
+	for _, ev := range result {
+		if ev.uid == "orphan@test" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("orphan override should be included in expanded result")
+	}
+}
+
 func TestDedup(t *testing.T) {
 	t0 := mustParseTime(time.RFC3339, "2024-03-01T10:00:00Z")
 	events := []rawEvent{
