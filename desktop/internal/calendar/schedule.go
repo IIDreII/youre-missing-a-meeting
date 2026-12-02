@@ -13,6 +13,16 @@ type Reminder struct {
 	FireAt        time.Time // == meeting.Start - MinutesBefore minutes
 }
 
+// MinutesLeft returns the whole minutes from now until the meeting starts,
+// rounded up, so a reminder delivered late states the real time remaining.
+func (r Reminder) MinutesLeft(now time.Time) int {
+	left := r.Meeting.Start.Sub(now)
+	if left <= 0 {
+		return 0
+	}
+	return int((left + time.Minute - 1) / time.Minute)
+}
+
 // PendingReminders returns reminders that should fire now.
 //
 // Rules:

@@ -296,8 +296,9 @@ func (e *Engine) dispatch(ctx context.Context, r calendar.Reminder) {
 
 	// Desktop notification.
 	if e.settings.DesktopNotifications && e.notify != nil {
-		title := fmt.Sprintf("Meeting in %d min", r.MinutesBefore)
-		if r.MinutesBefore == 0 {
+		minutes_left := r.MinutesLeft(time.Now())
+		title := fmt.Sprintf("Meeting in %d min", minutes_left)
+		if minutes_left == 0 {
 			title = "Meeting starting now"
 		}
 		e.notify(title, r.Meeting.Summary)

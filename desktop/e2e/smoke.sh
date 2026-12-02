@@ -86,8 +86,9 @@ fi
 export DISPLAY=":$(head -n1 "$work_dir/display_num")"
 
 # ---- calendar feed ----
-# 15-min reminder is 9 min overdue at launch (inside the 10-min late window),
-# the 5-min reminder comes due ~60 s in, the 1-min one is outside the run.
+# 15-min reminder is 9 min overdue at launch (inside the 10-min late window)
+# and reports the real 6 minutes left; the 5-min reminder comes due ~60 s in;
+# the 1-min one is outside the run.
 soon_start="$(date -u -d '+6 minutes' +%Y%m%dT%H%M%SZ)"
 soon_end="$(date -u -d '+36 minutes' +%Y%m%dT%H%M%SZ)"
 past_start="$(date -u -d '-2 hours' +%Y%m%dT%H%M%SZ)"
@@ -216,7 +217,7 @@ fi
 
 titles="$(grep -oE 'string "Meeting (in [0-9]+ min|starting now)"' "$log_dir/dbus_monitor.log" \
     | sed -E 's/^string "(.*)"$/\1/' | paste -sd '|' - || true)"
-expected_titles="Meeting in 15 min|Meeting in 5 min"
+expected_titles="Meeting in 6 min|Meeting in 5 min"
 if [ "$titles" = "$expected_titles" ]; then
     check ok "notifications on time and in order ($titles)"
 else

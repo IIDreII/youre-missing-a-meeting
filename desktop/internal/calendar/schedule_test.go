@@ -183,6 +183,26 @@ func TestPendingRemindersPastStart(t *testing.T) {
 	}
 }
 
+func TestReminderMinutesLeft(t *testing.T) {
+	start := mustParseTime(time.RFC3339, "2024-03-01T10:00:00Z")
+	r := Reminder{Meeting: Meeting{Start: start}, MinutesBefore: 15}
+	cases := []struct {
+		before time.Duration
+		want   int
+	}{
+		{6 * time.Minute, 6},
+		{5*time.Minute - 50*time.Millisecond, 5},
+		{30 * time.Second, 1},
+		{0, 0},
+		{-time.Minute, 0},
+	}
+	for _, c := range cases {
+		if got := r.MinutesLeft(start.Add(-c.before)); got != c.want {
+			t.Errorf("MinutesLeft %v before start = %d, want %d", c.before, got, c.want)
+		}
+	}
+}
+
 func itoa(n int) string {
 	return fmt.Sprintf("%d", n)
 }

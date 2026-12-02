@@ -32,42 +32,35 @@ func Format(format config.WebhookFormat, p Payload) ([]byte, error) {
 func formatGenericJSON(p Payload) ([]byte, error) {
 	m := p.Reminder.Meeting
 	body := map[string]any{
-		"summary":        m.Summary,
-		"start":          m.Start.Format(time.RFC3339),
-		"end":            m.End.Format(time.RFC3339),
-		"location":       m.Location,
-		"join_url":       m.JoinURL,
-		"organizer":      m.Organizer,
-		"minutes_before": p.Reminder.MinutesBefore,
+		"summary":             m.Summary,
+		"start":               m.Start.Format(time.RFC3339),
+		"end":                 m.End.Format(time.RFC3339),
+		"location":            m.Location,
+		"join_url":            m.JoinURL,
+		"organizer":           m.Organizer,
+		"minutes_before":      p.Reminder.MinutesBefore,
+		"minutes_until_start": p.Reminder.MinutesLeft(p.Now),
 	}
 	return json.Marshal(body)
 }
 
 func formatDiscord(p Payload) ([]byte, error) {
 	body := map[string]string{
-		"content": discordMessage(p.Reminder),
+		"content": buildMessage(p),
 	}
 	return json.Marshal(body)
 }
 
 func formatSlack(p Payload) ([]byte, error) {
 	body := map[string]string{
-		"text": slackMessage(p.Reminder),
+		"text": buildMessage(p),
 	}
 	return json.Marshal(body)
 }
 
-func discordMessage(r calendar.Reminder) string {
-	return buildMessage(r)
-}
-
-func slackMessage(r calendar.Reminder) string {
-	return buildMessage(r)
-}
-
-func buildMessage(r calendar.Reminder) string {
-	m := r.Meeting
-	when := minutesLabel(r.MinutesBefore)
+func buildMessage(p Payload) string {
+	m := p.Reminder.Meeting
+	when := minutesLabel(p.Reminder.MinutesLeft(p.Now))
 	msg := fmt.Sprintf("Meeting in %s: **%s**", when, m.Summary)
 	if !m.Start.IsZero() {
 		msg += fmt.Sprintf(" at %s", m.Start.Format("3:04 PM"))
@@ -84,9 +77,9 @@ func buildMessage(r calendar.Reminder) string {
 // The webhook URL should be the ntfy topic URL (e.g. https://ntfy.sh/my-alerts).
 func formatNtfy(p Payload) ([]byte, error) {
 	m := p.Reminder.Meeting
-	when := minutesLabel(p.Reminder.MinutesBefore)
-	title := fmt.Sprintf("Meeting in %s", when)
-	if p.Reminder.MinutesBefore == 0 {
+	minutes_left := p.Reminder.MinutesLeft(p.Now)
+	title := fmt.Sprintf("Meeting in %s", minutesLabel(minutes_left))
+	if minutes_left == 0 {
 		title = "Meeting starting now"
 	}
 	body := map[string]any{
