@@ -52,7 +52,7 @@ func main() {
 	}
 	setup_logging(state_dir)
 
-	release, err := singleinstance.Acquire()
+	release, err := singleinstance.Acquire(state_dir)
 	switch {
 	case errors.Is(err, singleinstance.ErrAlreadyRunning):
 		log.Print("another instance is already running; exiting")

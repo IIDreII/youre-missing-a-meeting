@@ -12,7 +12,7 @@ import (
 // can each run their own copy.
 const mutex_name = `Local\com.dirtybirthdaycake.ymm.instance`
 
-func acquire() (func(), error) {
+func acquire(_ string) (func(), error) {
 	name, err := windows.UTF16PtrFromString(mutex_name)
 	if err != nil {
 		return nil, err

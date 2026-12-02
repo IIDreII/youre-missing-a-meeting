@@ -4,24 +4,26 @@ package singleinstance
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 )
 
-func lock_path() string {
-	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
-		dir = os.TempDir()
-	}
-	return filepath.Join(dir, fmt.Sprintf("ymm-%d.lock", os.Getuid()))
-}
+const lock_file_name = "ymm.lock"
 
-func acquire() (func(), error) {
-	f, err := os.OpenFile(lock_path(), os.O_CREATE|os.O_RDWR, 0o600)
+func acquire(dir string) (func(), error) {
+	if dir == "" {
+		return nil, errors.New("no lock directory")
+	}
+	// O_NOFOLLOW: never open (or create) through a symlink planted at the path.
+	f, err := os.OpenFile(filepath.Join(dir, lock_file_name), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
+	}
+	// Belt and braces: the file must be a regular file owned by this user.
+	if info, stat_err := f.Stat(); stat_err != nil || !info.Mode().IsRegular() || !owned_by_current_user(info) {
+		f.Close()
+		return nil, errors.New("lock file is not a regular file owned by the current user")
 	}
 	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
@@ -36,4 +38,9 @@ func acquire() (func(), error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		f.Close()
 	}, nil
+}
+
+func owned_by_current_user(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
 }
