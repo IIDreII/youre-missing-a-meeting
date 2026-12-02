@@ -53,11 +53,11 @@ func TestParseWindowsTimezone(t *testing.T) {
 	}
 	m := meetings[0]
 	// The event is "10:00 Eastern Standard Time" = "15:00 UTC" (UTC-5 in March before DST).
-	// If timezone was correctly applied, the UTC hour (15) differs from the local hour (10).
-	utcHour := m.Start.UTC().Hour()
-	localHour := m.Start.Hour()
-	if utcHour == localHour {
-		t.Errorf("timezone was not applied: local hour %d == UTC hour %d", localHour, utcHour)
+	// Parse converts to local time, so compare the instant rather than the
+	// wall-clock hour, which would match UTC on a machine that runs in UTC.
+	want := time.Date(2024, 3, 1, 15, 0, 0, 0, time.UTC)
+	if !m.Start.Equal(want) {
+		t.Errorf("timezone was not applied: start %v, want %v", m.Start.UTC(), want)
 	}
 }
 

@@ -103,6 +103,37 @@ func TestSettingsDir_XDGFallback(t *testing.T) {
 	}
 }
 
+// TestFindEnvFile_FindsFileinCwd tests branch 2: a .env file in the current
+// working directory is found before falling back to the settings dir.
+func TestFindEnvFile_FindsFileinCwd(t *testing.T) {
+	dir := t.TempDir()
+	setConfigDir(t, dir)
+
+	// Place a .env file in a separate temp dir and chdir into it.
+	cwd_dir := t.TempDir()
+	env_path := filepath.Join(cwd_dir, envFileName)
+	if err := os.WriteFile(env_path, []byte("# cwd test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+	if err = os.Chdir(cwd_dir); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := FindEnvFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != env_path {
+		t.Errorf("FindEnvFile() = %q, want %q", got, env_path)
+	}
+}
+
 // hasSuffix returns true when s ends with suffix (using path separator).
 func hasSuffix(s, suffix string) bool {
 	if len(s) < len(suffix) {

@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -180,5 +181,54 @@ func skip_without_unix_permissions(t *testing.T) {
 	}
 	if os.Getuid() == 0 {
 		t.Skip("root ignores file permissions")
+	}
+}
+
+// TestState_SaveError_UnwritablePath verifies that save() surfaces an error
+// when the path is under a file (not a directory), making MkdirAll fail.
+func TestState_SaveError_UnwritablePath(t *testing.T) {
+	dir := t.TempDir()
+
+	// Create a regular file where the state subdirectory would need to go.
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Point the state path inside the file (treating it as a dir) so MkdirAll fails.
+	s := &State{
+		path:    filepath.Join(blocker, "state.json"),
+		entries: map[string]stateEntry{},
+	}
+
+	if err := s.save(); err == nil {
+		t.Error("expected error saving to unwritable path, got nil")
+	}
+}
+
+// TestState_SaveError_WriteFileFails verifies that save() surfaces an error
+// when the tmp file cannot be written (path under a read-only directory).
+func TestState_SaveError_WriteFileFails(t *testing.T) {
+	skip_without_unix_permissions(t)
+
+	dir := t.TempDir()
+	state_dir := filepath.Join(dir, "state")
+	if err := os.MkdirAll(state_dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &State{
+		path:    filepath.Join(state_dir, "state.json"),
+		entries: map[string]stateEntry{},
+	}
+
+	// Make the directory read-only so WriteFile fails on the .tmp file.
+	if err := os.Chmod(state_dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(state_dir, 0o700) })
+
+	if err := s.save(); err == nil {
+		t.Error("expected error when write is blocked by permissions, got nil")
 	}
 }
