@@ -88,3 +88,22 @@ func TestLatestTag_NetworkError(t *testing.T) {
 		t.Error("expected error for unreachable server")
 	}
 }
+
+func TestIsNewer_ComparesVersions(t *testing.T) {
+	cases := []struct {
+		latest, current string
+		want            bool
+	}{
+		{"v0.2.0", "0.1.0", true},
+		{"v0.1.0", "0.1.0", false},
+		{"v0.1.0", "0.2.0", false}, // running something newer than the latest release
+		{"v0.10.0", "0.9.3", true},
+		{"v1.0.0", "0.1.0-SNAPSHOT-abc123", true},
+		{"nightly", "0.1.0", false},
+	}
+	for _, c := range cases {
+		if got := IsNewer(c.latest, c.current); got != c.want {
+			t.Errorf("IsNewer(%q, %q) = %v, want %v", c.latest, c.current, got, c.want)
+		}
+	}
+}

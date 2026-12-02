@@ -111,3 +111,27 @@ func TestDedup(t *testing.T) {
 		}
 	}
 }
+
+// Every occurrence of a recurring event shares a UID, so reminder tracking
+// has to key on the occurrence, not the series.
+func TestRecurringOccurrences_HaveDistinctKeys(t *testing.T) {
+	start := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:daily@test\r\nSUMMARY:Standup\r\n" +
+		"DTSTART:" + start.Format("20060102T150405Z") + "\r\n" +
+		"DTEND:" + start.Add(15*time.Minute).Format("20060102T150405Z") + "\r\n" +
+		"RRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	meetings, err := Parse([]byte(ics), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meetings) != 3 {
+		t.Fatalf("want 3 occurrences, got %d", len(meetings))
+	}
+	seen := map[string]bool{}
+	for _, m := range meetings {
+		if seen[m.Key()] {
+			t.Errorf("duplicate key %q for a different occurrence", m.Key())
+		}
+		seen[m.Key()] = true
+	}
+}

@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,5 +97,25 @@ func TestBuildMessage_WithJoinURL(t *testing.T) {
 	msg := buildMessage(r)
 	if !strings.Contains(msg, "zoom.us") {
 		t.Errorf("expected JoinURL in message, got %q", msg)
+	}
+}
+
+func TestNtfyRequest_SplitsTopicFromURL(t *testing.T) {
+	target, body, err := ntfyRequest("https://ntfy.example.com/my-alerts", []byte(`{"title":"t","message":"m"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target != "https://ntfy.example.com/" {
+		t.Errorf("target = %q, want the server root", target)
+	}
+	var got map[string]any
+	if err = json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["topic"] != "my-alerts" || got["message"] != "m" {
+		t.Errorf("unexpected body: %s", body)
+	}
+	if _, _, err = ntfyRequest("https://ntfy.example.com/", []byte(`{}`)); err == nil {
+		t.Error("want an error when the URL has no topic")
 	}
 }

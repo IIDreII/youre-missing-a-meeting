@@ -3,9 +3,12 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
@@ -68,7 +71,14 @@ func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
 }
 
 func doSend(ctx context.Context, client *http.Client, cfg config.WebhookConfig, payload []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(payload))
+	target := cfg.URL
+	if cfg.Format == config.FormatNtfy {
+		var err error
+		if target, payload, err = ntfyRequest(cfg.URL, payload); err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -114,8 +124,53 @@ func asHTTPError(err error, out **httpError) bool {
 	return false
 }
 
-// SendTest sends a test payload to verify the webhook configuration.
+// ntfyRequest adapts a JSON payload for ntfy. ntfy only interprets a JSON
+// body when it is posted to the server root with the topic named inside it;
+// posted to the topic URL the JSON would be shown verbatim as the message.
+// Users configure the topic URL (https://ntfy.sh/my-topic), so split it here.
+func ntfyRequest(topicURL string, payload []byte) (string, []byte, error) {
+	u, err := url.Parse(topicURL)
+	if err != nil {
+		return "", nil, fmt.Errorf("ntfy URL: %w", err)
+	}
+	path := strings.TrimRight(u.Path, "/")
+	cut := strings.LastIndexByte(path, '/')
+	topic := path[cut+1:]
+	if topic == "" {
+		return "", nil, fmt.Errorf("ntfy URL must end with the topic name, e.g. https://ntfy.sh/my-topic")
+	}
+	var body map[string]any
+	if err = json.Unmarshal(payload, &body); err != nil {
+		return "", nil, fmt.Errorf("ntfy payload: %w", err)
+	}
+	body["topic"] = topic
+	out, err := json.Marshal(body)
+	if err != nil {
+		return "", nil, err
+	}
+	u.Path = path[:cut+1]
+	u.RawPath = ""
+	return u.String(), out, nil
+}
+
+// SendTest sends a test payload to verify the webhook configuration, shaped
+// for the configured format so services that validate the body accept it.
 func SendTest(ctx context.Context, cfg config.WebhookConfig) error {
-	payload := []byte(`{"test":true,"message":"Test from You're Missing a Meeting"}`)
-	return Send(ctx, cfg, payload)
+	const message = "Test from You're Missing a Meeting"
+	var payload any
+	switch cfg.Format {
+	case config.FormatSlack:
+		payload = map[string]string{"text": message}
+	case config.FormatDiscord:
+		payload = map[string]string{"content": message}
+	case config.FormatNtfy:
+		payload = map[string]any{"title": "You're Missing a Meeting", "message": message, "tags": []string{"calendar"}}
+	default:
+		payload = map[string]any{"test": true, "message": message}
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return Send(ctx, cfg, data)
 }

@@ -5,13 +5,14 @@ package autostart
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"text/template"
 )
 
 const desktop_tmpl = `[Desktop Entry]
 Type=Application
 Name=You're Missing a Meeting
-Exec={{.ExecPath}}
+Exec="{{.ExecPath}}"
 Hidden=false
 NoDisplay=false
 X-GNOME-Autostart-enabled=true
@@ -44,7 +45,13 @@ func Set(enabled bool, exec_path string) error {
 	}
 	defer f.Close()
 	t := template.Must(template.New("desktop").Parse(desktop_tmpl))
-	return t.Execute(f, struct{ ExecPath string }{exec_path})
+	return t.Execute(f, struct{ ExecPath string }{desktop_exec_escape(exec_path)})
+}
+
+// desktop_exec_escape escapes a path for use inside a double-quoted Exec
+// argument, per the Desktop Entry spec.
+func desktop_exec_escape(path string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`, `%`, `%%`).Replace(path)
 }
 
 // IsEnabled reports whether the .desktop autostart entry exists.

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
@@ -42,19 +44,31 @@ func (s Status) String() string {
 type NotifyFunc func(title, body string)
 
 // Engine runs the calendar-fetch-and-remind loop in the background.
+//
+// One Engine lives for the whole process. To apply new settings call Stop,
+// UpdateSettings, then Start again; snoozes, the paused flag and the tray's
+// reference to the engine all survive the restart.
 type Engine struct {
-	settings      config.Settings
-	state         *calendar.State
-	notify        NotifyFunc
-	statusMu      sync.RWMutex
-	status        Status
-	lastError     error
-	meetings      []calendar.Meeting
-	meetingsMu    sync.RWMutex
-	cancel        context.CancelFunc
-	done          chan struct{}
+	settings   config.Settings
+	state      *calendar.State
+	notify     NotifyFunc
+	statusMu   sync.RWMutex
+	status     Status
+	lastError  error
+	meetings   []calendar.Meeting
+	meetingsMu sync.RWMutex
+	// by_calendar is the last successful fetch of each calendar, so one feed
+	// being down does not blank out the others (or itself). Loop goroutine only.
+	by_calendar [][]calendar.Meeting
+
+	runMu  sync.Mutex // guards cancel and the Start/Stop lifecycle
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	wake   chan struct{} // nudges the loop to re-evaluate its sleep
+
+	paused        atomic.Bool
 	snoozeMu      sync.Mutex
-	snoozed       map[string]time.Time // uid → snooze until
+	snoozed       map[string]time.Time // Meeting.Key() → remind again at
 	snooze_file   string               // path for persistent snooze state; "" = no persistence
 	agendaSentDay int                  // day-of-year when daily agenda was last sent
 }
@@ -67,7 +81,7 @@ func New(settings config.Settings, state *calendar.State, notify NotifyFunc, sno
 		settings:    settings,
 		state:       state,
 		notify:      notify,
-		done:        make(chan struct{}),
+		wake:        make(chan struct{}, 1),
 		snoozed:     make(map[string]time.Time),
 		snooze_file: snooze_file,
 	}
@@ -76,26 +90,86 @@ func New(settings config.Settings, state *calendar.State, notify NotifyFunc, sno
 }
 
 // Start launches the background loop. Call Stop to shut it down cleanly.
+// Starting an engine that is already running is a no-op.
 func (e *Engine) Start() {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	if e.cancel != nil {
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
-	go e.run(ctx)
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.run(ctx)
+	}()
 	if e.settings.DailyAgendaEnabled && e.settings.DailyAgendaTime != "" {
-		go e.run_daily_agenda(ctx)
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			e.run_daily_agenda(ctx)
+		}()
 	}
 }
 
-// Snooze suppresses all reminders for uid until d has elapsed.
-// If the reminder was not yet marked sent, it will re-fire after the snooze expires.
-func (e *Engine) Snooze(uid string, d time.Duration) {
+// Stop shuts down the engine and waits for it to exit. It is safe to call on
+// an engine that was never started, and to call more than once.
+func (e *Engine) Stop() {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	if e.cancel == nil {
+		return
+	}
+	e.cancel()
+	e.wg.Wait()
+	e.cancel = nil
+}
+
+// UpdateSettings replaces the configuration. The engine must be stopped.
+func (e *Engine) UpdateSettings(s config.Settings) {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	if e.cancel != nil {
+		log.Printf("engine: UpdateSettings called while running; ignored")
+		return
+	}
+	e.settings = s
+	// Calendar indices may have changed, so cached meetings are stale.
+	e.by_calendar = nil
+	e.meetingsMu.Lock()
+	e.meetings = nil
+	e.meetingsMu.Unlock()
+	e.setStatus(StatusIdle, nil)
+}
+
+// SetPaused turns alert delivery on or off. While paused the engine keeps
+// fetching so the tray stays current, but reminders that come due are dropped
+// rather than queued up for a burst on resume.
+func (e *Engine) SetPaused(paused bool) { e.paused.Store(paused) }
+
+// Paused reports whether alerts are currently paused.
+func (e *Engine) Paused() bool { return e.paused.Load() }
+
+// Snooze asks for the meeting identified by key (Meeting.Key()) to be
+// announced again once d has elapsed. Regular reminders for that meeting are
+// suppressed in the meantime.
+func (e *Engine) Snooze(key string, d time.Duration) {
 	e.snoozeMu.Lock()
-	e.snoozed[uid] = time.Now().Add(d)
+	e.snoozed[key] = time.Now().Add(d)
 	e.snoozeMu.Unlock()
 	e.save_snooze()
+	e.poke()
+}
+
+func (e *Engine) poke() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
 }
 
 // load_snooze reads the snooze file and populates the in-memory map.
-// Expired entries are silently discarded.
 func (e *Engine) load_snooze() {
 	if e.snooze_file == "" {
 		return
@@ -109,32 +183,21 @@ func (e *Engine) load_snooze() {
 		log.Printf("snooze load: %v", err)
 		return
 	}
-	now := time.Now()
 	e.snoozeMu.Lock()
-	for uid, until := range raw {
-		if until.After(now) {
-			e.snoozed[uid] = until
-		}
+	for key, until := range raw {
+		e.snoozed[key] = until
 	}
 	e.snoozeMu.Unlock()
 }
 
-// save_snooze writes the current snooze map to disk, pruning expired entries.
+// save_snooze writes the current snooze map to disk.
 func (e *Engine) save_snooze() {
 	if e.snooze_file == "" {
 		return
 	}
-	now := time.Now()
 	e.snoozeMu.Lock()
-	out := make(map[string]time.Time, len(e.snoozed))
-	for uid, until := range e.snoozed {
-		if until.After(now) {
-			out[uid] = until
-		}
-	}
+	data, err := json.Marshal(e.snoozed)
 	e.snoozeMu.Unlock()
-
-	data, err := json.Marshal(out)
 	if err != nil {
 		log.Printf("snooze marshal: %v", err)
 		return
@@ -144,14 +207,6 @@ func (e *Engine) save_snooze() {
 	}
 }
 
-// Stop shuts down the engine and waits for it to exit.
-func (e *Engine) Stop() {
-	if e.cancel != nil {
-		e.cancel()
-	}
-	<-e.done
-}
-
 // Status returns the current engine status.
 func (e *Engine) Status() (Status, error) {
 	e.statusMu.RLock()
@@ -159,7 +214,7 @@ func (e *Engine) Status() (Status, error) {
 	return e.status, e.lastError
 }
 
-// UpcomingMeetings returns a snapshot of the upcoming meetings.
+// UpcomingMeetings returns a snapshot of all known meetings, sorted by start.
 func (e *Engine) UpcomingMeetings() []calendar.Meeting {
 	e.meetingsMu.RLock()
 	defer e.meetingsMu.RUnlock()
@@ -168,24 +223,23 @@ func (e *Engine) UpcomingMeetings() []calendar.Meeting {
 	return out
 }
 
-// UpdateSettings replaces the running configuration.
-func (e *Engine) UpdateSettings(s config.Settings) {
-	e.settings = s
-}
-
 func (e *Engine) run(ctx context.Context) {
-	defer close(e.done)
-
 	// Run immediately on start, then on a timer.
 	for {
 		e.tick(ctx)
 
-		meetings := e.UpcomingMeetings()
-		next := calendar.NextCheckTime(meetings, time.Now(), e.settings)
+		next := calendar.NextCheckTime(e.UpcomingMeetings(), time.Now(), e.settings)
+		if until, ok := e.next_snooze_expiry(); ok && until.Before(next) {
+			next = until
+		}
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(time.Until(next)):
+		case <-e.wake:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
@@ -194,8 +248,11 @@ func (e *Engine) tick(ctx context.Context) {
 	e.setStatus(StatusFetching, nil)
 
 	meetings, err := e.fetchAll(ctx)
-	if err != nil {
-		e.setStatus(StatusFetchFail, err)
+	if ctx.Err() != nil {
+		// Shutting down: don't act on a fetch that was cut short.
+		if err != nil {
+			e.setStatus(StatusFetchFail, err)
+		}
 		return
 	}
 
@@ -203,21 +260,33 @@ func (e *Engine) tick(ctx context.Context) {
 	e.meetings = meetings
 	e.meetingsMu.Unlock()
 
-	e.setStatus(StatusOK, nil)
+	if err != nil {
+		// Keep going: reminders still fire from the last good copy.
+		e.setStatus(StatusFetchFail, err)
+	} else {
+		e.setStatus(StatusOK, nil)
+	}
 
 	now := time.Now()
 	reminders := calendar.PendingReminders(meetings, now, e.settings, e.state.HasSent)
 	for _, r := range reminders {
 		e.dispatch(ctx, r)
 	}
+	e.fire_expired_snoozes(ctx, meetings, now)
 
 	if err = e.state.Prune(); err != nil {
 		log.Printf("state prune: %v", err)
 	}
 }
 
+// fetchAll refreshes every calendar. A calendar that fails keeps its
+// previously fetched meetings; the first failure is returned alongside the
+// merged list.
 func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
-	var all []calendar.Meeting
+	if len(e.by_calendar) != len(e.settings.Calendars) {
+		e.by_calendar = make([][]calendar.Meeting, len(e.settings.Calendars))
+	}
+	var first_err error
 	for i, cal := range e.settings.Calendars {
 		var auth *calendar.FetchAuth
 		if cal.BearerToken != "" || cal.Username != "" {
@@ -227,50 +296,80 @@ func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 				Password:    cal.Password,
 			}
 		}
-		data, err := calendar.Fetch(ctx, cal.URL, auth)
+		meetings, err := fetch_one(ctx, cal.URL, auth, i)
 		if err != nil {
-			return nil, fmt.Errorf("calendar %d: fetch failed", i+1)
+			if first_err == nil {
+				first_err = fmt.Errorf("%s: %w", calendar_label(cal, i), err)
+			}
+			continue
 		}
-		meetings, err := calendar.Parse(data, i)
-		if err != nil {
-			return nil, fmt.Errorf("calendar %d: parse failed: %w", i+1, err)
-		}
+		e.by_calendar[i] = meetings
+	}
+
+	var all []calendar.Meeting
+	for _, meetings := range e.by_calendar {
 		all = append(all, meetings...)
 	}
-	return all, nil
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Start.Before(all[j].Start) })
+	return all, first_err
+}
+
+func fetch_one(ctx context.Context, url string, auth *calendar.FetchAuth, idx int) ([]calendar.Meeting, error) {
+	// calendar.Fetch already strips the URL from its errors.
+	data, err := calendar.Fetch(ctx, url, auth)
+	if err != nil {
+		return nil, err
+	}
+	meetings, err := calendar.Parse(data, idx)
+	if err != nil {
+		return nil, fmt.Errorf("parse failed: %w", err)
+	}
+	return meetings, nil
+}
+
+func calendar_label(cal config.CalendarConfig, idx int) string {
+	if cal.Name != "" {
+		return cal.Name
+	}
+	return fmt.Sprintf("calendar %d", idx+1)
 }
 
 func (e *Engine) dispatch(ctx context.Context, r calendar.Reminder) {
-	// Skip if snoozed; do NOT mark sent so the reminder re-fires after expiry.
+	key := r.Meeting.Key()
+
 	e.snoozeMu.Lock()
-	snooze_until, is_snoozed := e.snoozed[r.Meeting.UID]
+	_, is_snoozed := e.snoozed[key]
 	e.snoozeMu.Unlock()
-	if is_snoozed {
-		if time.Now().Before(snooze_until) {
-			return
-		}
-		e.snoozeMu.Lock()
-		delete(e.snoozed, r.Meeting.UID)
-		e.snoozeMu.Unlock()
+
+	// A snoozed meeting is announced by fire_expired_snoozes instead, and a
+	// paused engine drops the alert. Either way the reminder is consumed.
+	if !is_snoozed && !e.paused.Load() {
+		e.deliver(ctx, r)
 	}
 
-	// Desktop notification.
+	// Record after sending so a crash mid-send doesn't suppress the reminder.
+	for _, mins := range append([]int{r.MinutesBefore}, r.Superseded...) {
+		if err := e.state.MarkSent(key, mins); err != nil {
+			log.Printf("mark sent: %v", err)
+		}
+	}
+}
+
+// deliver sends one reminder to the desktop and to every matching webhook.
+func (e *Engine) deliver(ctx context.Context, r calendar.Reminder) {
+	now := time.Now()
+
 	if e.settings.DesktopNotifications && e.notify != nil {
-		title := fmt.Sprintf("Meeting in %d min", r.MinutesBefore)
-		if r.MinutesBefore == 0 {
-			title = "Meeting starting now"
-		}
-		e.notify(title, r.Meeting.Summary)
+		e.notify(r.Title(now), r.Meeting.Summary)
 	}
 
-	// Webhooks.
 	for _, wh := range e.settings.Webhooks {
 		if !webhookAppliesToCalendar(wh, r.Meeting.CalendarIdx) {
 			continue
 		}
 		payload, err := webhook.Format(wh.Format, webhook.Payload{
 			Reminder: r,
-			Now:      time.Now(),
+			Now:      now,
 		})
 		if err != nil {
 			log.Printf("format webhook: %v", err)
@@ -280,10 +379,56 @@ func (e *Engine) dispatch(ctx context.Context, r calendar.Reminder) {
 			log.Printf("send webhook: %v", err)
 		}
 	}
+}
 
-	// Record after sending so a failure doesn't suppress future attempts.
-	if err := e.state.MarkSent(r.Meeting.UID, r.MinutesBefore); err != nil {
-		log.Printf("mark sent: %v", err)
+// next_snooze_expiry returns the earliest pending snooze time, if any.
+func (e *Engine) next_snooze_expiry() (time.Time, bool) {
+	e.snoozeMu.Lock()
+	defer e.snoozeMu.Unlock()
+	var earliest time.Time
+	for _, until := range e.snoozed {
+		if earliest.IsZero() || until.Before(earliest) {
+			earliest = until
+		}
+	}
+	return earliest, !earliest.IsZero()
+}
+
+// fire_expired_snoozes re-announces every meeting whose snooze has run out.
+func (e *Engine) fire_expired_snoozes(ctx context.Context, meetings []calendar.Meeting, now time.Time) {
+	var expired []string
+	e.snoozeMu.Lock()
+	for key, until := range e.snoozed {
+		if !until.After(now) {
+			expired = append(expired, key)
+			delete(e.snoozed, key)
+		}
+	}
+	e.snoozeMu.Unlock()
+	if len(expired) == 0 {
+		return
+	}
+	e.save_snooze()
+
+	if e.paused.Load() {
+		return
+	}
+	sort.Strings(expired)
+	for _, key := range expired {
+		for _, m := range meetings {
+			if m.Key() != key {
+				continue
+			}
+			// Not worth announcing once the meeting itself is over.
+			if now.Before(m.End) || !now.After(m.Start.Add(time.Minute)) {
+				mins := int(m.Start.Sub(now) / time.Minute)
+				if mins < 0 {
+					mins = 0
+				}
+				e.deliver(ctx, calendar.Reminder{Meeting: m, MinutesBefore: mins, FireAt: now})
+			}
+			break
+		}
 	}
 }
 
@@ -298,10 +443,12 @@ func (e *Engine) setStatus(s Status, err error) {
 func (e *Engine) run_daily_agenda(ctx context.Context) {
 	for {
 		fire_at := next_agenda_fire(time.Now(), e.settings.DailyAgendaTime)
+		timer := time.NewTimer(time.Until(fire_at))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(time.Until(fire_at)):
+		case <-timer.C:
 		}
 
 		// Guard against double-fire within the same day.
@@ -310,15 +457,31 @@ func (e *Engine) run_daily_agenda(ctx context.Context) {
 		}
 		e.agendaSentDay = fire_at.YearDay()
 
-		meetings := e.UpcomingMeetings()
-		today := meetings_for_day(meetings, fire_at)
+		if e.paused.Load() || !e.settings.DesktopNotifications || e.notify == nil {
+			continue
+		}
+		today := e.agenda_meetings(fire_at)
 		if len(today) == 0 {
 			continue
 		}
-		if e.notify != nil {
-			e.notify("Your day at a glance", agenda_body(today))
-		}
+		e.notify("Your day at a glance", agenda_body(today))
 	}
+}
+
+// agenda_meetings returns the meetings on ref's calendar day, minus the ones
+// the user asked not to be reminded about.
+func (e *Engine) agenda_meetings(ref time.Time) []calendar.Meeting {
+	var out []calendar.Meeting
+	for _, m := range meetings_for_day(e.UpcomingMeetings(), ref) {
+		if m.CalendarIdx >= 0 && m.CalendarIdx < len(e.settings.Calendars) {
+			cal := e.settings.Calendars[m.CalendarIdx]
+			if (cal.SkipFree && m.ShowAs == calendar.ShowAsFree) || (cal.SkipAllDay && m.IsAllDay) {
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // agenda_body builds the notification body for the daily agenda.
@@ -329,7 +492,11 @@ func agenda_body(today []calendar.Meeting) string {
 			body += fmt.Sprintf("\n…and %d more", len(today)-5)
 			break
 		}
-		body += fmt.Sprintf("\n%s — %s", m.Start.Format("3:04 PM"), m.Summary)
+		when := m.Start.Format("3:04 PM")
+		if m.IsAllDay {
+			when = "All day"
+		}
+		body += fmt.Sprintf("\n%s — %s", when, m.Summary)
 	}
 	return body
 }
@@ -337,12 +504,13 @@ func agenda_body(today []calendar.Meeting) string {
 // next_agenda_fire returns the next wall-clock time matching HH:MM (today or tomorrow).
 func next_agenda_fire(now time.Time, hhmm string) time.Time {
 	var h, m int
-	if _, err := fmt.Sscanf(hhmm, "%d:%d", &h, &m); err != nil {
+	if _, err := fmt.Sscanf(hhmm, "%d:%d", &h, &m); err != nil || h < 0 || h > 23 || m < 0 || m > 59 {
 		h, m = 8, 0
 	}
 	candidate := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
-	if candidate.Before(now) {
-		candidate = candidate.Add(24 * time.Hour)
+	if !candidate.After(now) {
+		// time.Date normalises day+1 and stays on the wall clock across DST.
+		candidate = time.Date(now.Year(), now.Month(), now.Day()+1, h, m, 0, 0, now.Location())
 	}
 	return candidate
 }
@@ -352,7 +520,7 @@ func meetings_for_day(all []calendar.Meeting, ref time.Time) []calendar.Meeting 
 	var out []calendar.Meeting
 	y, mo, d := ref.Date()
 	for _, m := range all {
-		my, mmo, md := m.Start.Date()
+		my, mmo, md := m.Start.In(ref.Location()).Date()
 		if my == y && mmo == mo && md == d {
 			out = append(out, m)
 		}

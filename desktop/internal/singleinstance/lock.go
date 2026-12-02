@@ -1,20 +1,21 @@
+// Package singleinstance stops a second copy of ymm from running alongside
+// the first (two copies would each send every reminder).
 package singleinstance
 
-import (
-	"fmt"
-	"net"
-)
+import "errors"
 
-// lock_addr is an arbitrary local TCP address used as a single-instance lock.
-// Port 47293 is unregistered and unlikely to conflict.
-const lock_addr = "127.0.0.1:47293"
+// ErrAlreadyRunning is returned by Acquire when another instance holds the lock.
+var ErrAlreadyRunning = errors.New("ymm is already running")
 
-// Acquire tries to bind the lock address. If another instance already holds
-// it, an error is returned. The returned func closes the listener.
+// Acquire takes the per-user instance lock. It returns ErrAlreadyRunning if
+// another instance holds it; any other error means the lock itself could not
+// be set up, which callers should treat as non-fatal. The returned func
+// releases the lock.
+//
+// The lock is an OS object (a named mutex on Windows, flock elsewhere) that
+// the kernel drops when the process dies. An earlier version bound a fixed
+// localhost TCP port instead, which wrongly reported "already running" on
+// machines where that port was reserved or taken by unrelated software.
 func Acquire() (func(), error) {
-	ln, err := net.Listen("tcp", lock_addr)
-	if err != nil {
-		return nil, fmt.Errorf("ymm is already running")
-	}
-	return func() { ln.Close() }, nil
+	return acquire()
 }

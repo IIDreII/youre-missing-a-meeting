@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Validate checks s and returns every problem found.
@@ -47,12 +48,12 @@ func Validate(s Settings) []error {
 			}
 		}
 		switch w.Format {
-		case FormatJSON, FormatDiscord, FormatSlack:
+		case FormatJSON, FormatDiscord, FormatSlack, FormatNtfy:
 			// valid
 		case "":
 			// allowed; defaults to json
 		default:
-			add("%s: unknown format %q (use json, discord, or slack)", label, w.Format)
+			add("%s: unknown format %q (use json, discord, slack, or ntfy)", label, w.Format)
 		}
 		for _, idx := range w.Calendars {
 			if idx < 1 || idx > len(s.Calendars) {
@@ -68,18 +69,35 @@ func Validate(s Settings) []error {
 		add("late_window_minutes must not be negative")
 	}
 
+	if s.DailyAgendaEnabled {
+		if _, err := time.Parse("15:04", s.DailyAgendaTime); err != nil {
+			add("daily agenda time %q must be HH:MM in 24-hour form, e.g. 08:00", s.DailyAgendaTime)
+		}
+	}
+	if s.Timezone != "" {
+		if _, err := time.LoadLocation(s.Timezone); err != nil {
+			add("timezone %q is not a known IANA zone name (e.g. America/New_York)", s.Timezone)
+		}
+	}
+
 	return errs
 }
 
 func validateCalendarURL(raw string) error {
 	// Accept webcal:// by normalising to https:// for parsing.
 	normalised := raw
-	if strings.HasPrefix(normalised, "webcal://") {
+	lower := strings.ToLower(normalised)
+	if strings.HasPrefix(lower, "webcal://") {
 		normalised = "https://" + normalised[len("webcal://"):]
+	} else if strings.HasPrefix(lower, "webcals://") {
+		normalised = "https://" + normalised[len("webcals://"):]
 	}
 	u, err := url.ParseRequestURI(normalised)
 	if err != nil {
 		return fmt.Errorf("not a valid URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("must start with https://, http:// or webcal://")
 	}
 	if u.Host == "" {
 		return fmt.Errorf("URL has no host")

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -91,15 +92,13 @@ func TestLoadSettings_ReadError(t *testing.T) {
 
 // LoadSettings returns an error when the file exists but is not readable.
 func TestLoadSettings_PermissionError(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root ignores file permissions")
-	}
+	skip_without_unix_permissions(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, ".env")
 	if err := os.WriteFile(path, []byte("KEY=value\n"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(path, 0o600)
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 
 	_, _, err := LoadSettings(path)
 	if err == nil {
@@ -109,14 +108,12 @@ func TestLoadSettings_PermissionError(t *testing.T) {
 
 // saveAtomic fails when the directory is read-only (CreateTemp fails).
 func TestSaveAtomic_ReadOnlyDir(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root ignores file permissions")
-	}
+	skip_without_unix_permissions(t)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o700)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	ef := NewEnvFile()
 	err := ef.saveAtomic(filepath.Join(dir, ".env"))
@@ -127,3 +124,16 @@ func TestSaveAtomic_ReadOnlyDir(t *testing.T) {
 
 // Ensure the io.Writer interface is satisfied (compile check only).
 var _ io.Writer = errWriter{}
+
+// skip_without_unix_permissions skips tests that rely on chmod to make a path
+// unreadable or unwritable: Windows only honours the read-only bit on files,
+// and root bypasses permission checks altogether.
+func skip_without_unix_permissions(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+}

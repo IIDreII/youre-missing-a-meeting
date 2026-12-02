@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -63,10 +64,12 @@ func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
 			continue
 		}
 		meetings = append(meetings, Meeting{
-			UID:         re.uid,
-			Summary:     re.summary,
-			Start:       re.start,
-			End:         re.end,
+			UID:     re.uid,
+			Summary: re.summary,
+			// Recurrence expansion is done in the event's own zone (so DST is
+			// handled correctly); everything downstream wants local time.
+			Start:       re.start.In(time.Local),
+			End:         re.end.In(time.Local),
 			Location:    re.location,
 			JoinURL:     re.joinURL,
 			Organizer:   re.organizer,
@@ -77,6 +80,9 @@ func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
 			Sequence:    re.sequence,
 		})
 	}
+	sort.SliceStable(meetings, func(i, j int) bool {
+		return meetings[i].Start.Before(meetings[j].Start)
+	})
 	return meetings, nil
 }
 
@@ -177,7 +183,8 @@ func parseDT(p *ics.IANAProperty, vtimezones map[string]*time.Location) (time.Ti
 
 	// DATE value (all-day): YYYYMMDD
 	if isDateValue(p) || len(val) == 8 {
-		t, err := time.ParseInLocation("20060102", val, time.UTC)
+		// An all-day event starts at local midnight, not midnight UTC.
+		t, err := time.ParseInLocation("20060102", val, time.Local)
 		return t, true, err
 	}
 
@@ -193,9 +200,10 @@ func parseDT(p *ics.IANAProperty, vtimezones map[string]*time.Location) (time.Ti
 		return t, false, err
 	}
 
-	// Floating time (no zone specified) — treat as UTC.
+	// Floating time (no zone specified) is wall-clock time wherever the
+	// user happens to be (RFC 5545 section 3.3.5).
 	if tzName == "" {
-		t, err := time.ParseInLocation("20060102T150405", val, time.UTC)
+		t, err := time.ParseInLocation("20060102T150405", val, time.Local)
 		return t, false, err
 	}
 
@@ -258,12 +266,19 @@ func parseShowAs(ev *ics.VEvent) ShowAs {
 // extractURL finds the first http(s) URL in a string.
 func extractURL(s string) string {
 	for _, word := range strings.Fields(s) {
+		word = trimURLWord(word)
 		u, err := url.ParseRequestURI(word)
 		if err == nil && (u.Scheme == "http" || u.Scheme == "https") {
 			return word
 		}
 	}
 	return ""
+}
+
+// trimURLWord strips the brackets and punctuation that commonly surround a
+// link in free text, e.g. Teams invites write "<https://teams...>".
+func trimURLWord(word string) string {
+	return strings.Trim(word, "<>()[]\"',;")
 }
 
 // conference_hosts is a priority list of known video-conferencing domains.
@@ -282,12 +297,13 @@ var conference_hosts = []string{
 // then falls back to any https URL.
 func extractConferenceURL(text string) string {
 	for _, word := range strings.Fields(text) {
+		word = trimURLWord(word)
 		u, err := url.ParseRequestURI(word)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			continue
 		}
 		for _, host := range conference_hosts {
-			if strings.HasSuffix(u.Hostname(), host) {
+			if u.Hostname() == host || strings.HasSuffix(u.Hostname(), "."+host) {
 				return word
 			}
 		}

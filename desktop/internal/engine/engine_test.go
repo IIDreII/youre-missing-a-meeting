@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,7 +64,9 @@ func TestNew_LoadsSnoozeFromFile(t *testing.T) {
 	}
 }
 
-func TestNew_IgnoresExpiredSnoozeOnLoad(t *testing.T) {
+// A snooze that ran out while the app was closed is still loaded, so the
+// meeting is announced on the first check after startup.
+func TestNew_KeepsExpiredSnoozeOnLoad(t *testing.T) {
 	dir := t.TempDir()
 	snooze_file := filepath.Join(dir, "snooze.json")
 
@@ -77,8 +80,8 @@ func TestNew_IgnoresExpiredSnoozeOnLoad(t *testing.T) {
 	e.snoozeMu.Lock()
 	_, ok := e.snoozed["uid-old"]
 	e.snoozeMu.Unlock()
-	if ok {
-		t.Error("expired snooze entry should not be loaded")
+	if !ok {
+		t.Error("expired snooze entry should be loaded so it can fire")
 	}
 }
 
@@ -112,7 +115,7 @@ func TestSnooze_PersistsToFile(t *testing.T) {
 	}
 }
 
-func TestSnooze_PrunesExpiredOnSave(t *testing.T) {
+func TestSnooze_ExpiredEntryRemovedWhenFired(t *testing.T) {
 	dir := t.TempDir()
 	snooze_file := filepath.Join(dir, "snooze.json")
 	e := New(test_settings(), test_state(t), nil, snooze_file)
@@ -122,8 +125,8 @@ func TestSnooze_PrunesExpiredOnSave(t *testing.T) {
 	e.snoozed["uid-expired"] = time.Now().Add(-1 * time.Minute)
 	e.snoozeMu.Unlock()
 
-	// Snooze something new to trigger save.
 	e.Snooze("uid-fresh", 5*time.Minute)
+	e.fire_expired_snoozes(context.Background(), nil, time.Now())
 
 	data, err := os.ReadFile(snooze_file)
 	if err != nil {

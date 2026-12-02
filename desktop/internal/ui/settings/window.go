@@ -21,8 +21,9 @@ import (
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/webhook"
 )
 
-// OnSaveFunc is called with new settings after the user clicks Save.
-type OnSaveFunc func(config.Settings)
+// OnSaveFunc is called with new settings after the user clicks Save. A
+// non-nil error means nothing was saved; it is shown to the user.
+type OnSaveFunc func(config.Settings) error
 
 // state holds the in-memory editing state for the settings window.
 type state struct {
@@ -36,12 +37,24 @@ func Show(a fyne.App, cfg config.Settings, on_save OnSaveFunc) fyne.Window {
 	win := a.NewWindow("Settings")
 	win.Resize(fyne.NewSize(580, 460))
 
-	s := &state{
-		calendars: append([]config.CalendarConfig{}, cfg.Calendars...),
-		webhooks:  append([]config.WebhookConfig{}, cfg.Webhooks...),
-		cfg:       cfg,
-	}
+	s := &state{}
+	load_state(s, cfg)
 
+	// build is re-run after an import so the same window shows the new values.
+	var build func()
+	build = func() { build_content(a, win, s, on_save, build) }
+	build()
+	win.Show()
+	return win
+}
+
+func load_state(s *state, cfg config.Settings) {
+	s.calendars = append([]config.CalendarConfig{}, cfg.Calendars...)
+	s.webhooks = append([]config.WebhookConfig{}, cfg.Webhooks...)
+	s.cfg = cfg
+}
+
+func build_content(a fyne.App, win fyne.Window, s *state, on_save OnSaveFunc, rebuild func()) {
 	cal_scroll := container.NewVScroll(build_calendars_tab(win, s))
 	cal_scroll.SetMinSize(fyne.NewSize(0, 300))
 
@@ -57,16 +70,16 @@ func Show(a fyne.App, cfg config.Settings, on_save OnSaveFunc) fyne.Window {
 	save_btn := widget.NewButton("Save", func() {
 		s.cfg.Calendars = s.calendars
 		s.cfg.Webhooks = s.webhooks
-		on_save(s.cfg)
+		if err := on_save(s.cfg); err != nil {
+			dialog.ShowError(err, win)
+			return
+		}
 		dialog.ShowInformation("Saved", "Settings saved successfully.", win)
 	})
 	save_btn.Importance = widget.HighImportance
 
 	import_btn := widget.NewButton("Import .env…", func() {
-		show_import_dialog(win, s, func() {
-			win.Close()
-			Show(a, s.cfg, on_save)
-		})
+		show_import_dialog(win, s, rebuild)
 	})
 
 	export_btn := widget.NewButton("Export .env…", func() {
@@ -76,8 +89,6 @@ func Show(a fyne.App, cfg config.Settings, on_save OnSaveFunc) fyne.Window {
 	footer := container.NewHBox(import_btn, export_btn, widget.NewSeparator(), save_btn)
 	content := container.NewBorder(nil, footer, nil, nil, tabs)
 	win.SetContent(content)
-	win.Show()
-	return win
 }
 
 // ---- Calendars tab -------------------------------------------------------
@@ -114,10 +125,13 @@ func build_calendars_tab(win fyne.Window, s *state) *fyne.Container {
 				show_calendar_dialog(win, &s.calendars[i], "Edit Calendar", refresh)
 			})
 			test_btn := widget.NewButtonWithIcon("", theme.ConfirmIcon(), func() {
-				do_test_fetch(win, s.calendars[i].URL)
+				do_test_fetch(win, s.calendars[i])
 			})
 			del_btn := widget.NewButtonWithIcon("", theme.DeleteIcon(), func() {
 				s.calendars = append(s.calendars[:i], s.calendars[i+1:]...)
+				for w := range s.webhooks {
+					s.webhooks[w].Calendars = reindex_after_delete(s.webhooks[w].Calendars, i+1)
+				}
 				refresh()
 			})
 			btns := container.NewHBox(edit_btn, test_btn, del_btn)
@@ -251,25 +265,63 @@ func reminder_summary(mins []int) string {
 	return strings.Join(parts, ", ") + " reminder"
 }
 
-func do_test_fetch(win fyne.Window, raw_url string) {
+// reindex_after_delete fixes up a webhook's 1-indexed calendar list after
+// calendar number deleted has been removed: the reference to it is dropped
+// and every later calendar moves down one. A webhook that targeted only the
+// deleted calendar ends up with an empty list, which means "all calendars".
+func reindex_after_delete(indices []int, deleted int) []int {
+	if len(indices) == 0 {
+		return indices
+	}
+	out := make([]int, 0, len(indices))
+	for _, idx := range indices {
+		switch {
+		case idx < deleted:
+			out = append(out, idx)
+		case idx > deleted:
+			out = append(out, idx-1)
+		}
+	}
+	return out
+}
+
+func do_test_fetch(win fyne.Window, cal config.CalendarConfig) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	prog := dialog.NewCustom("Testing…", "Cancel",
 		widget.NewLabel("Fetching calendar, please wait…"), win)
+	prog.SetOnClosed(cancel)
 	prog.Show()
 
+	// The fetch runs off the UI thread; every widget call has to hop back.
+	show_error := func(err error) {
+		fyne.Do(func() {
+			prog.Hide()
+			dialog.ShowError(err, win)
+		})
+	}
+
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
-		data, err := calendar.Fetch(ctx, raw_url, nil)
+		var auth *calendar.FetchAuth
+		if cal.BearerToken != "" || cal.Username != "" {
+			auth = &calendar.FetchAuth{
+				BearerToken: cal.BearerToken,
+				Username:    cal.Username,
+				Password:    cal.Password,
+			}
+		}
+		data, err := calendar.Fetch(ctx, cal.URL, auth)
+		if ctx.Err() == context.Canceled {
+			return // user pressed Cancel
+		}
 		if err != nil {
-			prog.Hide()
-			dialog.ShowError(fmt.Errorf("fetch failed: %v", err), win)
+			show_error(fmt.Errorf("fetch failed: %v", err))
 			return
 		}
 		meetings, err := calendar.Parse(data, 0)
 		if err != nil {
-			prog.Hide()
-			dialog.ShowError(fmt.Errorf("parse failed: %v", err), win)
+			show_error(fmt.Errorf("parse failed: %v", err))
 			return
 		}
 
@@ -289,12 +341,14 @@ func do_test_fetch(win fyne.Window, raw_url string) {
 			lines = []string{"No upcoming meetings found."}
 		}
 
-		prog.Hide()
-		dialog.ShowInformation(
-			fmt.Sprintf("Test fetch (%d total events)", len(meetings)),
-			strings.Join(lines, "\n"),
-			win,
-		)
+		fyne.Do(func() {
+			prog.Hide()
+			dialog.ShowInformation(
+				fmt.Sprintf("Test fetch (%d total events)", len(meetings)),
+				strings.Join(lines, "\n"),
+				win,
+			)
+		})
 	}()
 }
 
@@ -488,11 +542,14 @@ func do_test_webhook(win fyne.Window, wh config.WebhookConfig) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err := webhook.SendTest(ctx, wh); err != nil {
-			dialog.ShowError(fmt.Errorf("test webhook failed: %v", err), win)
-			return
-		}
-		dialog.ShowInformation("Webhook test", "Test payload delivered successfully.", win)
+		err := webhook.SendTest(ctx, wh)
+		fyne.Do(func() {
+			if err != nil {
+				dialog.ShowError(fmt.Errorf("test webhook failed: %v", err), win)
+				return
+			}
+			dialog.ShowInformation("Webhook test", "Test payload delivered successfully.", win)
+		})
 	}()
 }
 
@@ -589,9 +646,7 @@ func show_import_dialog(win fyne.Window, s *state, on_imported func()) {
 			dialog.ShowError(fmt.Errorf("parse .env: %v", err), win)
 			return
 		}
-		s.calendars = imported.Calendars
-		s.webhooks = imported.Webhooks
-		s.cfg = imported
+		load_state(s, imported)
 		on_imported()
 	}, win)
 	dlg.Show()

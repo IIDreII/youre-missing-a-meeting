@@ -1,6 +1,9 @@
 package calendar
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // MeetingStatus reflects the VEVENT STATUS property.
 type MeetingStatus int
@@ -36,6 +39,13 @@ type Meeting struct {
 	IsAllDay    bool
 	CalendarIdx int // 0-indexed calendar this was fetched from
 	Sequence    int // SEQUENCE value; higher wins on duplicates
+}
+
+// Key identifies one occurrence of a meeting. Every occurrence of a recurring
+// event shares the same UID, so the start time has to be part of the identity;
+// otherwise a reminder sent for Monday's standup would suppress Tuesday's.
+func (m Meeting) Key() string {
+	return fmt.Sprintf("%s@%d", m.UID, m.Start.Unix())
 }
 
 // Duration returns the meeting length.
