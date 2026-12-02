@@ -214,6 +214,9 @@ func TestState_SaveError_UnwritablePath(t *testing.T) {
 // TestState_SaveError_WriteFileFails verifies that save() surfaces an error
 // when the tmp file cannot be written (path under a read-only directory).
 func TestState_SaveError_WriteFileFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not supported on Windows")
+	}
 	if os.Getuid() == 0 {
 		t.Skip("running as root: permission checks are bypassed, test not meaningful")
 	}
