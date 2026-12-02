@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -59,6 +60,7 @@ type Engine struct {
 	snooze_file   string               // path for persistent snooze state; "" = no persistence
 	agendaSentDay int                  // day-of-year when daily agenda was last sent
 	paused        atomic.Bool
+	last_good     map[int][]calendar.Meeting // calendar index → last successful fetch; run goroutine only
 }
 
 // New creates an Engine. notify may be nil (desktop notifications will be skipped).
@@ -72,6 +74,7 @@ func New(settings config.Settings, state *calendar.State, notify NotifyFunc, sno
 		done:        make(chan struct{}),
 		snoozed:     make(map[string]time.Time),
 		snooze_file: snooze_file,
+		last_good:   make(map[int][]calendar.Meeting),
 	}
 	e.load_snooze()
 	return e
@@ -209,16 +212,16 @@ func (e *Engine) tick(ctx context.Context) {
 	e.setStatus(StatusFetching, nil)
 
 	meetings, err := e.fetchAll(ctx)
-	if err != nil {
-		e.setStatus(StatusFetchFail, err)
-		return
-	}
 
 	e.meetingsMu.Lock()
 	e.meetings = meetings
 	e.meetingsMu.Unlock()
 
-	e.setStatus(StatusOK, nil)
+	if err != nil {
+		e.setStatus(StatusFetchFail, err)
+	} else {
+		e.setStatus(StatusOK, nil)
+	}
 
 	now := time.Now()
 	reminders := calendar.PendingReminders(meetings, now, e.settings, e.state.HasSent)
@@ -231,28 +234,43 @@ func (e *Engine) tick(ctx context.Context) {
 	}
 }
 
+// fetchAll fetches every calendar. A calendar that fails falls back to its
+// last successful fetch so one broken feed cannot silence the others; the
+// returned error reports every failure.
 func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 	var all []calendar.Meeting
+	var errs []error
 	for i, cal := range e.settings.Calendars {
-		var auth *calendar.FetchAuth
-		if cal.BearerToken != "" || cal.Username != "" {
-			auth = &calendar.FetchAuth{
-				BearerToken: cal.BearerToken,
-				Username:    cal.Username,
-				Password:    cal.Password,
-			}
-		}
-		data, err := calendar.Fetch(ctx, cal.URL, auth)
+		meetings, err := fetch_calendar(ctx, i, cal)
 		if err != nil {
-			return nil, fmt.Errorf("calendar %d: fetch failed", i+1)
-		}
-		meetings, err := calendar.Parse(data, i)
-		if err != nil {
-			return nil, fmt.Errorf("calendar %d: parse failed: %w", i+1, err)
+			errs = append(errs, err)
+			meetings = e.last_good[i]
+		} else {
+			e.last_good[i] = meetings
 		}
 		all = append(all, meetings...)
 	}
-	return all, nil
+	return all, errors.Join(errs...)
+}
+
+func fetch_calendar(ctx context.Context, idx int, cal config.CalendarConfig) ([]calendar.Meeting, error) {
+	var auth *calendar.FetchAuth
+	if cal.BearerToken != "" || cal.Username != "" {
+		auth = &calendar.FetchAuth{
+			BearerToken: cal.BearerToken,
+			Username:    cal.Username,
+			Password:    cal.Password,
+		}
+	}
+	data, err := calendar.Fetch(ctx, cal.URL, auth)
+	if err != nil {
+		return nil, fmt.Errorf("calendar %d: fetch failed", idx+1)
+	}
+	meetings, err := calendar.Parse(data, idx)
+	if err != nil {
+		return nil, fmt.Errorf("calendar %d: parse failed: %w", idx+1, err)
+	}
+	return meetings, nil
 }
 
 func (e *Engine) dispatch(ctx context.Context, r calendar.Reminder) {

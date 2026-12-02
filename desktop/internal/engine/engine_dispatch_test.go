@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -119,6 +120,79 @@ func TestDispatch_PausedDropsReminder(t *testing.T) {
 	case <-webhook_hit:
 		t.Error("webhook called while paused")
 	default:
+	}
+}
+
+func TestDispatch_BrokenCalendarDoesNotBlockOthers(t *testing.T) {
+	broken_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer broken_srv.Close()
+	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(ics_reminder_now()))
+	}))
+	defer cal_srv.Close()
+
+	s, _ := calendar.LoadState(t.TempDir())
+	settings := config.Settings{
+		CheckIntervalSeconds: 1,
+		LateWindowMinutes:    10,
+		DesktopNotifications: true,
+		Calendars: []config.CalendarConfig{
+			{URL: broken_srv.URL, ReminderMinutes: []int{5}},
+			{URL: cal_srv.URL, ReminderMinutes: []int{5}},
+		},
+	}
+	notified := make(chan struct{}, 1)
+	notify_fn := func(title, body string) {
+		select {
+		case notified <- struct{}{}:
+		default:
+		}
+	}
+
+	e := New(settings, s, notify_fn, "")
+	e.Start()
+	select {
+	case <-notified:
+	case <-time.After(2 * time.Second):
+		t.Error("reminder from the healthy calendar was blocked by the broken one")
+	}
+	e.Stop()
+
+	if status, err := e.Status(); status != StatusFetchFail || err == nil {
+		t.Errorf("status = %v (%v), want fetch failed with an error", status, err)
+	}
+}
+
+func TestFetchAll_FailedCalendarKeepsLastGoodMeetings(t *testing.T) {
+	failing := false
+	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failing {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(ics_reminder_now()))
+	}))
+	defer cal_srv.Close()
+
+	settings := config.Settings{
+		Calendars: []config.CalendarConfig{{URL: cal_srv.URL, ReminderMinutes: []int{5}}},
+	}
+	e := New(settings, nil, nil, "")
+
+	first, err := e.fetchAll(context.Background())
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first fetch: %d meetings, err %v", len(first), err)
+	}
+
+	failing = true
+	second, err := e.fetchAll(context.Background())
+	if err == nil {
+		t.Error("expected an error when the feed fails")
+	}
+	if len(second) != 1 || second[0].UID != first[0].UID {
+		t.Errorf("failed fetch should fall back to last good meetings, got %+v", second)
 	}
 }
 
