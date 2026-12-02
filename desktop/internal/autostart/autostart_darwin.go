@@ -63,3 +63,5 @@ func IsEnabled() bool {
 	_, err := os.Stat(plist_path())
 	return err == nil
 }
+
+func autostart_file_path() string { return plist_path() }

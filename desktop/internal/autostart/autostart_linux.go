@@ -52,3 +52,5 @@ func IsEnabled() bool {
 	_, err := os.Stat(desktop_path())
 	return err == nil
 }
+
+func autostart_file_path() string { return desktop_path() }

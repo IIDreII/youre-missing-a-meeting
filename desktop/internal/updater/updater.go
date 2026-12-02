@@ -9,13 +9,18 @@ import (
 	"time"
 )
 
-const releases_api = "https://api.github.com/repos/dirtybirthdaycake/youre-missing-a-meeting/releases/latest"
+// releasesAPI is the GitHub releases endpoint. Tests override this to use a local server.
+var releasesAPI = "https://api.github.com/repos/dirtybirthdaycake/youre-missing-a-meeting/releases/latest"
 
 // LatestTag fetches the latest release tag (e.g. "v1.2.3") from GitHub.
 // Returns an empty string on any error so callers can treat it as "no update".
 func LatestTag() (string, error) {
+	return latestTagFromURL(releasesAPI)
+}
+
+func latestTagFromURL(api_url string) (string, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequest(http.MethodGet, releases_api, nil)
+	req, err := http.NewRequest(http.MethodGet, api_url, nil)
 	if err != nil {
 		return "", err
 	}
