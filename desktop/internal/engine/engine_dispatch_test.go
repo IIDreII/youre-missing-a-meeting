@@ -68,6 +68,60 @@ func TestDispatch_WebhookFired(t *testing.T) {
 	e.Stop()
 }
 
+func TestDispatch_PausedDropsReminder(t *testing.T) {
+	webhook_hit := make(chan struct{}, 1)
+	webhook_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case webhook_hit <- struct{}{}:
+		default:
+		}
+	}))
+	defer webhook_srv.Close()
+
+	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(ics_reminder_now()))
+	}))
+	defer cal_srv.Close()
+
+	s, _ := calendar.LoadState(t.TempDir())
+	settings := config.Settings{
+		CheckIntervalSeconds: 1,
+		LateWindowMinutes:    10,
+		DesktopNotifications: true,
+		Calendars:            []config.CalendarConfig{{URL: cal_srv.URL, ReminderMinutes: []int{5}}},
+		Webhooks:             []config.WebhookConfig{{URL: webhook_srv.URL, Format: config.FormatJSON}},
+	}
+	notified := make(chan struct{}, 1)
+	notify_fn := func(title, body string) {
+		select {
+		case notified <- struct{}{}:
+		default:
+		}
+	}
+
+	e := New(settings, s, notify_fn, "")
+	e.SetPaused(true)
+	e.Start()
+	deadline := time.After(2 * time.Second)
+	for !s.HasSent("dispatch-test@test", 5) {
+		select {
+		case <-deadline:
+			e.Stop()
+			t.Fatal("paused reminder was not marked sent")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	e.Stop()
+
+	select {
+	case <-notified:
+		t.Error("desktop notification sent while paused")
+	case <-webhook_hit:
+		t.Error("webhook called while paused")
+	default:
+	}
+}
+
 func TestDispatch_ExpiredSnoozeCleared(t *testing.T) {
 	notified := make(chan struct{}, 1)
 	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

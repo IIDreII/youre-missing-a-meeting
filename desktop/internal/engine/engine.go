@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
@@ -57,6 +58,7 @@ type Engine struct {
 	snoozed       map[string]time.Time // uid → snooze until
 	snooze_file   string               // path for persistent snooze state; "" = no persistence
 	agendaSentDay int                  // day-of-year when daily agenda was last sent
+	paused        atomic.Bool
 }
 
 // New creates an Engine. notify may be nil (desktop notifications will be skipped).
@@ -83,6 +85,17 @@ func (e *Engine) Start() {
 	if e.settings.DailyAgendaEnabled && e.settings.DailyAgendaTime != "" {
 		go e.run_daily_agenda(ctx)
 	}
+}
+
+// SetPaused turns all alerts off or back on. Reminders that come due while
+// paused are dropped rather than delivered on resume.
+func (e *Engine) SetPaused(paused bool) {
+	e.paused.Store(paused)
+}
+
+// Paused reports whether alerts are paused.
+func (e *Engine) Paused() bool {
+	return e.paused.Load()
 }
 
 // Snooze suppresses all reminders for uid until d has elapsed.
@@ -243,6 +256,13 @@ func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 }
 
 func (e *Engine) dispatch(ctx context.Context, r calendar.Reminder) {
+	if e.paused.Load() {
+		if err := e.state.MarkSent(r.Meeting.UID, r.MinutesBefore); err != nil {
+			log.Printf("mark sent: %v", err)
+		}
+		return
+	}
+
 	// Skip if snoozed; do NOT mark sent so the reminder re-fires after expiry.
 	e.snoozeMu.Lock()
 	snooze_until, is_snoozed := e.snoozed[r.Meeting.UID]
@@ -317,7 +337,7 @@ func (e *Engine) run_daily_agenda(ctx context.Context) {
 		if len(today) == 0 {
 			continue
 		}
-		if e.notify != nil {
+		if e.notify != nil && e.settings.DesktopNotifications && !e.paused.Load() {
 			e.notify("Your day at a glance", agenda_body(today))
 		}
 	}

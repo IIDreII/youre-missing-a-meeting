@@ -113,11 +113,11 @@ func main() {
 		cfg = new_cfg
 		eng.Stop()
 		eng = engine.New(new_cfg, state, notify_fn, snooze_file)
+		if tray_mgr != nil {
+			tray_mgr.SetEngine(eng)
+		}
 		if errs := config.Validate(new_cfg); len(errs) == 0 {
 			eng.Start()
-		}
-		if tray_mgr != nil {
-			tray_mgr.Update()
 		}
 	}
 
