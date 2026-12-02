@@ -257,24 +257,33 @@ func reminder_summary(mins []int) string {
 }
 
 func do_test_fetch(win fyne.Window, raw_url string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	prog := dialog.NewCustom("Testing…", "Cancel",
 		widget.NewLabel("Fetching calendar, please wait…"), win)
+	prog.SetOnClosed(cancel)
 	prog.Show()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+
+		show_error := func(err error) {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return
+			}
+			fyne.Do(func() {
+				prog.Hide()
+				dialog.ShowError(err, win)
+			})
+		}
 
 		data, err := calendar.Fetch(ctx, raw_url, nil)
 		if err != nil {
-			prog.Hide()
-			dialog.ShowError(fmt.Errorf("fetch failed: %v", err), win)
+			show_error(fmt.Errorf("fetch failed: %v", err))
 			return
 		}
 		meetings, err := calendar.Parse(data, 0)
 		if err != nil {
-			prog.Hide()
-			dialog.ShowError(fmt.Errorf("parse failed: %v", err), win)
+			show_error(fmt.Errorf("parse failed: %v", err))
 			return
 		}
 
@@ -294,12 +303,14 @@ func do_test_fetch(win fyne.Window, raw_url string) {
 			lines = []string{"No upcoming meetings found."}
 		}
 
-		prog.Hide()
-		dialog.ShowInformation(
-			fmt.Sprintf("Test fetch (%d total events)", len(meetings)),
-			strings.Join(lines, "\n"),
-			win,
-		)
+		fyne.Do(func() {
+			prog.Hide()
+			dialog.ShowInformation(
+				fmt.Sprintf("Test fetch (%d total events)", len(meetings)),
+				strings.Join(lines, "\n"),
+				win,
+			)
+		})
 	}()
 }
 
@@ -493,11 +504,14 @@ func do_test_webhook(win fyne.Window, wh config.WebhookConfig) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err := webhook.SendTest(ctx, wh); err != nil {
-			dialog.ShowError(fmt.Errorf("test webhook failed: %v", err), win)
-			return
-		}
-		dialog.ShowInformation("Webhook test", "Test payload delivered successfully.", win)
+		err := webhook.SendTest(ctx, wh)
+		fyne.Do(func() {
+			if err != nil {
+				dialog.ShowError(fmt.Errorf("test webhook failed: %v", err), win)
+				return
+			}
+			dialog.ShowInformation("Webhook test", "Test payload delivered successfully.", win)
+		})
 	}()
 }
 

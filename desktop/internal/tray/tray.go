@@ -119,10 +119,9 @@ func (m *Manager) refresh() {
 	update_ver := m.update_version
 	m.mu.Unlock()
 
+	icon := assets.IconNormal()
 	if is_alerted {
-		m.deskApp.SetSystemTrayIcon(assets.IconAlerted())
-	} else {
-		m.deskApp.SetSystemTrayIcon(assets.IconNormal())
+		icon = assets.IconAlerted()
 	}
 
 	header := next_meeting_header(eng.UpcomingMeetings(), time.Now())
@@ -155,7 +154,12 @@ func (m *Manager) refresh() {
 	items = append(items, fyne.NewMenuItemSeparator())
 	items = append(items, fyne.NewMenuItem("Quit", m.fyneApp.Quit))
 
-	m.deskApp.SetSystemTrayMenu(fyne.NewMenu("", items...))
+	menu := fyne.NewMenu("", items...)
+	// refresh runs from tickers and engine callbacks as well as the UI thread.
+	fyne.Do(func() {
+		m.deskApp.SetSystemTrayIcon(icon)
+		m.deskApp.SetSystemTrayMenu(menu)
+	})
 }
 
 func (m *Manager) meeting_items(eng *engine.Engine) []*fyne.MenuItem {
