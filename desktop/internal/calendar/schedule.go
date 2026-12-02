@@ -1,7 +1,6 @@
 package calendar
 
 import (
-	"sort"
 	"time"
 
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
@@ -17,11 +16,12 @@ type Reminder struct {
 // PendingReminders returns reminders that should fire now.
 //
 // Rules:
-//   - A reminder for m at N minutes before fires when
-//     now ∈ [fireAt - lateWindow, meeting.Start)
-//   - When several reminders for the same meeting are due in the same check,
-//     only the most urgent one (smallest MinutesBefore) is returned.
-//   - Meetings already past their start time are skipped.
+//   - Only the most recently passed reminder for a meeting is a candidate,
+//     so a reminder never fires before its time and a superseded reminder
+//     never fires after a more urgent one.
+//   - The candidate fires while now ∈ [fireAt, fireAt + grace) and before the
+//     meeting starts, where grace is the larger of the late window and the
+//     check interval (a reminder seen within one poll is on time, not missed).
 //   - A skipFree / skipAllDay filter is applied per calendar settings.
 func PendingReminders(
 	meetings []Meeting,
@@ -29,7 +29,11 @@ func PendingReminders(
 	settings config.Settings,
 	alreadySent func(uid string, minutesBefore int) bool,
 ) []Reminder {
-	lateWindow := time.Duration(settings.LateWindowMinutes) * time.Minute
+	grace := time.Duration(settings.LateWindowMinutes) * time.Minute
+	check_interval := time.Duration(settings.CheckIntervalSeconds) * time.Second
+	if check_interval > grace {
+		grace = check_interval
+	}
 
 	var out []Reminder
 
@@ -47,31 +51,31 @@ func PendingReminders(
 			continue
 		}
 
-		// Collect all reminders that are due for this meeting.
-		var dueMinutes []int
+		latest_mins := -1
 		for _, mins := range calCfg.ReminderMinutes {
-			fireAt := m.Start.Add(-time.Duration(mins) * time.Minute)
-			windowStart := fireAt.Add(-lateWindow)
-			if now.Before(windowStart) || !now.Before(m.Start) {
+			fire_at := m.Start.Add(-time.Duration(mins) * time.Minute)
+			if now.Before(fire_at) {
 				continue
 			}
-			if alreadySent(m.UID, mins) {
-				continue
+			if latest_mins < 0 || mins < latest_mins {
+				latest_mins = mins
 			}
-			dueMinutes = append(dueMinutes, mins)
 		}
-
-		if len(dueMinutes) == 0 {
+		if latest_mins < 0 {
 			continue
 		}
 
-		// Keep only the most urgent (smallest minutes before = closest to start).
-		sort.Ints(dueMinutes)
-		mins := dueMinutes[0]
+		fire_at := m.Start.Add(-time.Duration(latest_mins) * time.Minute)
+		if !now.Before(fire_at.Add(grace)) {
+			continue
+		}
+		if alreadySent(m.UID, latest_mins) {
+			continue
+		}
 		out = append(out, Reminder{
 			Meeting:       m,
-			MinutesBefore: mins,
-			FireAt:        m.Start.Add(-time.Duration(mins) * time.Minute),
+			MinutesBefore: latest_mins,
+			FireAt:        fire_at,
 		})
 	}
 
