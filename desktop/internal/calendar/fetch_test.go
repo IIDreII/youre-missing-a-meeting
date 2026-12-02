@@ -57,7 +57,7 @@ func TestMin(t *testing.T) {
 func TestFetch_OK(t *testing.T) {
 	body := "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(body))
+		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
 
@@ -72,7 +72,7 @@ func TestFetch_OK(t *testing.T) {
 
 func TestFetch_HTMLReject(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("<!doctype html><html><body>login</body></html>"))
+		_, _ = w.Write([]byte("<!doctype html><html><body>login</body></html>"))
 	}))
 	defer srv.Close()
 
@@ -98,7 +98,7 @@ func TestFetch_BearerAuth(t *testing.T) {
 	var got_header string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got_header = r.Header.Get("Authorization")
-		w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
+		_, _ = w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
 	}))
 	defer srv.Close()
 
@@ -115,7 +115,7 @@ func TestFetch_BasicAuth(t *testing.T) {
 	var got_user, got_pass string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got_user, got_pass, _ = r.BasicAuth()
-		w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
+		_, _ = w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
 	}))
 	defer srv.Close()
 
@@ -132,7 +132,7 @@ func TestFetch_BearerTakesPriorityOverBasic(t *testing.T) {
 	var got_header string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got_header = r.Header.Get("Authorization")
-		w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
+		_, _ = w.Write([]byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))
 	}))
 	defer srv.Close()
 

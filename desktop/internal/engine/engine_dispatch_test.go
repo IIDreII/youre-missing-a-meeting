@@ -38,7 +38,7 @@ func TestDispatch_WebhookFired(t *testing.T) {
 	defer webhook_srv.Close()
 
 	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(ics_reminder_now()))
+		_, _ = w.Write([]byte(ics_reminder_now()))
 	}))
 	defer cal_srv.Close()
 
@@ -71,7 +71,7 @@ func TestDispatch_WebhookFired(t *testing.T) {
 func TestDispatch_ExpiredSnoozeCleared(t *testing.T) {
 	notified := make(chan struct{}, 1)
 	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(ics_reminder_now()))
+		_, _ = w.Write([]byte(ics_reminder_now()))
 	}))
 	defer cal_srv.Close()
 

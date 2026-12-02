@@ -27,7 +27,7 @@ func ics_with_meeting_in(d time.Duration) string {
 
 func TestStartStop(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"))
+		_, _ = w.Write([]byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"))
 	}))
 	defer srv.Close()
 
@@ -83,7 +83,7 @@ func TestStartStop_FetchFail(t *testing.T) {
 func TestDispatch_Notify(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Return a meeting 2 minutes from now so the 5-min reminder fires.
-		w.Write([]byte(ics_with_meeting_in(2 * time.Minute)))
+		_, _ = w.Write([]byte(ics_with_meeting_in(2 * time.Minute)))
 	}))
 	defer srv.Close()
 
@@ -120,7 +120,7 @@ func TestDispatch_Notify(t *testing.T) {
 
 func TestDispatch_Snoozed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(ics_with_meeting_in(2 * time.Minute)))
+		_, _ = w.Write([]byte(ics_with_meeting_in(2 * time.Minute)))
 	}))
 	defer srv.Close()
 
@@ -160,7 +160,7 @@ func TestDispatch_Snoozed(t *testing.T) {
 func TestDailyAgenda_Runs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Return a meeting today.
-		w.Write([]byte(ics_with_meeting_in(2 * time.Hour)))
+		_, _ = w.Write([]byte(ics_with_meeting_in(2 * time.Hour)))
 	}))
 	defer srv.Close()
 

@@ -3,25 +3,47 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
+// setConfigDir redirects settingsDir() to a path under dir for the duration of the test.
+func setConfigDir(t *testing.T, dir string) {
+	t.Helper()
+	switch runtime.GOOS {
+	case "windows":
+		t.Setenv("APPDATA", dir)
+	case "darwin":
+		t.Setenv("HOME", dir)
+	default:
+		t.Setenv("XDG_CONFIG_HOME", dir)
+	}
+}
+
+// expectedSettingsDir returns the path that settingsDir() will return when
+// given dir as the platform base directory.
+func expectedSettingsDir(dir string) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(dir, "Library", "Application Support", appName)
+	default:
+		return filepath.Join(dir, appName)
+	}
+}
+
 func TestFindEnvFile_UsesSettingsDir(t *testing.T) {
-	// Set XDG_CONFIG_HOME to a temp dir so FindEnvFile falls through to settings dir.
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	setConfigDir(t, dir)
 
 	got, err := FindEnvFile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Should end with the app dir + .env
 	expected_suffix := filepath.Join(appName, envFileName)
 	if !hasSuffix(got, expected_suffix) {
 		t.Errorf("FindEnvFile() = %q, expected suffix %q", got, expected_suffix)
 	}
-	// Directory should have been created.
-	app_dir := filepath.Join(dir, appName)
+	app_dir := expectedSettingsDir(dir)
 	if _, err = os.Stat(app_dir); err != nil {
 		t.Errorf("settings dir not created: %v", err)
 	}
@@ -29,10 +51,9 @@ func TestFindEnvFile_UsesSettingsDir(t *testing.T) {
 
 func TestFindEnvFile_FindsExistingFile(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	setConfigDir(t, dir)
 
-	// Create the .env file inside the settings dir.
-	app_dir := filepath.Join(dir, appName)
+	app_dir := expectedSettingsDir(dir)
 	if err := os.MkdirAll(app_dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +73,7 @@ func TestFindEnvFile_FindsExistingFile(t *testing.T) {
 
 func TestStateDir_ReturnsDir(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	setConfigDir(t, dir)
 
 	got, err := StateDir()
 	if err != nil {

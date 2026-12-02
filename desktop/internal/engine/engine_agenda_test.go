@@ -35,7 +35,7 @@ func ics_many_meetings_today() string {
 
 func TestDailyAgenda_NoMeetings(t *testing.T) {
 	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(ics_no_meetings()))
+		_, _ = w.Write([]byte(ics_no_meetings()))
 	}))
 	defer cal_srv.Close()
 
@@ -78,7 +78,7 @@ func TestDailyAgenda_NoMeetings(t *testing.T) {
 
 func TestDailyAgenda_ManyMeetings(t *testing.T) {
 	cal_srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(ics_many_meetings_today()))
+		_, _ = w.Write([]byte(ics_many_meetings_today()))
 	}))
 	defer cal_srv.Close()
 

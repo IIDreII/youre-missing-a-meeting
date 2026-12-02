@@ -15,7 +15,7 @@ import (
 func TestStartStop_ParseFail(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Return invalid iCal data — will cause parse error.
-		w.Write([]byte("not ical at all"))
+		_, _ = w.Write([]byte("not ical at all"))
 	}))
 	defer srv.Close()
 
