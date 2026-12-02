@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -91,6 +92,9 @@ func TestLoadSettings_ReadError(t *testing.T) {
 
 // LoadSettings returns an error when the file exists but is not readable.
 func TestLoadSettings_PermissionError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not supported on Windows")
+	}
 	if os.Getuid() == 0 {
 		t.Skip("root ignores file permissions")
 	}
@@ -99,7 +103,11 @@ func TestLoadSettings_PermissionError(t *testing.T) {
 	if err := os.WriteFile(path, []byte("KEY=value\n"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(path, 0o600)
+	t.Cleanup(func() {
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Errorf("restore .env permissions: %v", err)
+		}
+	})
 
 	_, _, err := LoadSettings(path)
 	if err == nil {
@@ -109,14 +117,21 @@ func TestLoadSettings_PermissionError(t *testing.T) {
 
 // saveAtomic fails when the directory is read-only (CreateTemp fails).
 func TestSaveAtomic_ReadOnlyDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not supported on Windows")
+	}
 	if os.Getuid() == 0 {
-		t.Skip("root ignores file permissions")
+		t.Skip("root ignores directory permissions")
 	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o700)
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Errorf("restore directory permissions: %v", err)
+		}
+	})
 
 	ef := NewEnvFile()
 	err := ef.saveAtomic(filepath.Join(dir, ".env"))
