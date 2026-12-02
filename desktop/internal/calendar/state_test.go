@@ -3,6 +3,7 @@ package calendar
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -112,6 +113,9 @@ func TestLoadState_CorruptFile(t *testing.T) {
 
 // save() should return an error when the target directory is not writable.
 func TestState_Save_ReadOnlyDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not supported on Windows")
+	}
 	if os.Getuid() == 0 {
 		t.Skip("root ignores chmod restrictions")
 	}
@@ -119,7 +123,11 @@ func TestState_Save_ReadOnlyDir(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o700)
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Errorf("restore directory permissions: %v", err)
+		}
+	})
 
 	s := &State{
 		path:    dir + "/state.json",
@@ -132,6 +140,9 @@ func TestState_Save_ReadOnlyDir(t *testing.T) {
 
 // LoadState returns an error when the file exists but is not readable.
 func TestLoadState_UnreadableFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not supported on Windows")
+	}
 	if os.Getuid() == 0 {
 		t.Skip("root ignores chmod restrictions")
 	}
@@ -140,7 +151,11 @@ func TestLoadState_UnreadableFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{}"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(path, 0o600)
+	t.Cleanup(func() {
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Errorf("restore state file permissions: %v", err)
+		}
+	})
 
 	_, err := LoadState(dir)
 	if err == nil {
