@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "v[0-9]*.[0-9]*.[0-9]*"
+  # release-please starts this on the tag it creates (tags pushed with
+  # GITHUB_TOKEN do not fire the push trigger). Run it on a tag, not a branch.
+  workflow_dispatch:
 
 permissions:
   contents: write  # create release, upload assets
@@ -13,6 +16,7 @@ jobs:
   # and uploads Linux (native CGo) and Windows (CGO_ENABLED=0) archives.
   release-linux-windows:
     name: Release Linux + Windows
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,11 +43,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # macOS amd64: native build on Intel runner (macos-13); packaged as .app bundle.
+  # macOS amd64: native build on Intel runner; packaged as .app bundle.
+  # (macos-13 is retired and never picks up a job.)
   release-macos-amd64:
     name: Release macOS amd64
     needs: release-linux-windows
-    runs-on: macos-13
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
