@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.1](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/compare/v0.1.0...v0.1.1) (2026-12-02)
+## [0.1.1](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/compare/v0.1.0-rc1...v0.1.1) (2026-12-02)
 
 
 ### Features
@@ -25,7 +25,6 @@
 * **engine:** keep reminding when one calendar feed fails ([9f34efa](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/9f34efad714eb994ec4c8b0547a827404bf44bde))
 * **engine:** make Stop a no-op on a never-started engine ([8be936f](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/8be936fc6228ccfc5236e262499f8d1423f6c424))
 * guard reminder notifications against SendNotification panics ([cc1b6f6](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/cc1b6f631113c527ce62be12a2096a5c7aa0accd))
-* open the running instance's settings on a second launch ([783310b](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/783310b4263bc95a4c6c458acb3fdf4f42f44936))
 * reminders, settings-save hang, Windows startup, and CI ([a09e362](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/a09e3627bb40c5376d6c79c5c6053f41f08f4750))
 * replace undefined theme.EditIcon with theme.DocumentCreateIcon ([3618e91](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/3618e918237329435c4081001ac195981da36272))
 * resolve cross-platform test failures and lint errors ([e525d06](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/e525d0608e4df1dc41729eb9f8e2108f5a308bc6))
