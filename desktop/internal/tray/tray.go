@@ -242,11 +242,16 @@ func meeting_label(m calendar.Meeting, now time.Time) string {
 	} else {
 		when = m.Start.Format("3:04 PM")
 	}
-	name := m.Summary
-	if len(name) > 30 {
-		name = name[:28] + "…"
+	return fmt.Sprintf("%s — %s", when, truncate(m.Summary, 30))
+}
+
+// truncate shortens s to at most max_len characters, ending in "…" when cut.
+func truncate(s string, max_len int) string {
+	runes := []rune(s)
+	if len(runes) <= max_len {
+		return s
 	}
-	return fmt.Sprintf("%s — %s", when, name)
+	return string(runes[:max_len-1]) + "…"
 }
 
 func open_url(a fyne.App, raw string) {
@@ -282,9 +287,5 @@ func next_meeting_header(all []calendar.Meeting, now time.Time) *fyne.MenuItem {
 	} else {
 		when = soonest.Start.Format("3:04 PM")
 	}
-	name := soonest.Summary
-	if len(name) > 28 {
-		name = name[:26] + "…"
-	}
-	return fyne.NewMenuItem(fmt.Sprintf("Next: %s (%s)", name, when), nil)
+	return fyne.NewMenuItem(fmt.Sprintf("Next: %s (%s)", truncate(soonest.Summary, 28), when), nil)
 }
