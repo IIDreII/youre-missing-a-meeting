@@ -145,10 +145,12 @@ func (e *Engine) save_snooze() {
 }
 
 // Stop shuts down the engine and waits for it to exit.
+// It is a no-op on an engine that was never started.
 func (e *Engine) Stop() {
-	if e.cancel != nil {
-		e.cancel()
+	if e.cancel == nil {
+		return
 	}
+	e.cancel()
 	<-e.done
 }
 
