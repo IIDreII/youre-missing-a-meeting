@@ -132,3 +132,14 @@ func TestParseHeadersText_RoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Values containing commas must survive a round-trip (newline separator means
+// commas in values are never treated as delimiters).
+func TestParseHeadersText_ValueWithComma(t *testing.T) {
+	orig := map[string]string{"Accept": "application/json, text/html"}
+	text := format_headers_text(orig)
+	got := parse_headers_text(text)
+	if got["Accept"] != orig["Accept"] {
+		t.Errorf("value with comma: got %q, want %q", got["Accept"], orig["Accept"])
+	}
+}

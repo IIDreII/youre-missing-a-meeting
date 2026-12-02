@@ -32,11 +32,9 @@ type state struct {
 }
 
 // Show opens the settings window (or focuses it if already open).
-// on_save is called each time the user clicks Save.
-// The returned window can be nil if Fyne cannot create one.
 func Show(a fyne.App, cfg config.Settings, on_save OnSaveFunc) fyne.Window {
-	win := a.NewWindow("Settings — You're Missing a Meeting")
-	win.Resize(fyne.NewSize(620, 480))
+	win := a.NewWindow("Settings")
+	win.Resize(fyne.NewSize(580, 460))
 
 	s := &state{
 		calendars: append([]config.CalendarConfig{}, cfg.Calendars...),
@@ -89,15 +87,28 @@ func build_calendars_tab(win fyne.Window, s *state) *fyne.Container {
 
 	var refresh func()
 	refresh = func() {
-		objects := make([]fyne.CanvasObject, 0, len(s.calendars)+1)
+		objects := make([]fyne.CanvasObject, 0, len(s.calendars)+2)
+
+		if len(s.calendars) == 0 {
+			hint := widget.NewLabel("No calendars yet — click Add Calendar to get started.")
+			hint.Wrapping = fyne.TextWrapWord
+			objects = append(objects, hint, widget.NewSeparator())
+		}
+
 		for i := range s.calendars {
 			i := i
 			cal := s.calendars[i]
-			name_label := widget.NewLabel(fmt.Sprintf("%d. %s", i+1, cal.Name))
+			display_name := cal.Name
+			if display_name == "" {
+				display_name = fmt.Sprintf("Calendar %d", i+1)
+			}
+			name_label := widget.NewLabel(display_name)
 			name_label.TextStyle = fyne.TextStyle{Bold: true}
 			url_label := widget.NewLabel(mask_url(cal.URL))
 			url_label.Wrapping = fyne.TextWrapWord
-			detail := container.NewVBox(name_label, url_label)
+			remind_label := widget.NewLabel(reminder_summary(cal.ReminderMinutes))
+			remind_label.TextStyle = fyne.TextStyle{Italic: true}
+			detail := container.NewVBox(name_label, url_label, remind_label)
 
 			edit_btn := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
 				show_calendar_dialog(win, &s.calendars[i], "Edit Calendar", refresh)
@@ -142,47 +153,78 @@ func show_calendar_dialog(win fyne.Window, cal *config.CalendarConfig, title str
 	name_entry.SetPlaceHolder("My Calendar")
 	name_entry.SetText(cal.Name)
 
-	reminder_entry := widget.NewEntry()
-	reminder_entry.SetPlaceHolder("5, 15")
-	reminder_entry.SetText(int_slice_to_str(cal.ReminderMinutes))
+	// Reminder preset checkboxes — simpler than a free-text field.
+	preset_mins := []int{1, 5, 10, 15, 30}
+	preset_checks := make([]*widget.Check, len(preset_mins))
+	for i, m := range preset_mins {
+		preset_checks[i] = widget.NewCheck(fmt.Sprintf("%d min", m), nil)
+		for _, set_m := range cal.ReminderMinutes {
+			if set_m == m {
+				preset_checks[i].SetChecked(true)
+			}
+		}
+	}
+	if len(cal.ReminderMinutes) == 0 {
+		preset_checks[1].SetChecked(true) // default: 5 min
+	}
+	reminder_row := container.NewHBox()
+	for _, c := range preset_checks {
+		reminder_row.Add(c)
+	}
 
-	skip_free := widget.NewCheck("Skip free/tentative meetings", nil)
+	// Advanced fields
+	skip_free := widget.NewCheck("Skip free / tentative meetings", nil)
 	skip_free.SetChecked(cal.SkipFree)
 
 	skip_all_day := widget.NewCheck("Skip all-day events", nil)
 	skip_all_day.SetChecked(cal.SkipAllDay)
 
 	bearer_entry := widget.NewPasswordEntry()
-	bearer_entry.SetPlaceHolder("Bearer token (optional)")
+	bearer_entry.SetPlaceHolder("optional")
 	bearer_entry.SetText(cal.BearerToken)
 
 	user_entry := widget.NewEntry()
-	user_entry.SetPlaceHolder("Username (Basic Auth, optional)")
+	user_entry.SetPlaceHolder("optional")
 	user_entry.SetText(cal.Username)
 
 	pass_entry := widget.NewPasswordEntry()
-	pass_entry.SetPlaceHolder("Password (Basic Auth, optional)")
+	pass_entry.SetPlaceHolder("optional")
 	pass_entry.SetText(cal.Password)
 
-	items := []*widget.FormItem{
-		widget.NewFormItem("URL", url_entry),
-		widget.NewFormItem("Name", name_entry),
-		widget.NewFormItem("Reminders (min)", reminder_entry),
-		widget.NewFormItem("", skip_free),
-		widget.NewFormItem("", skip_all_day),
+	adv_form := widget.NewForm(
 		widget.NewFormItem("Bearer token", bearer_entry),
 		widget.NewFormItem("Username", user_entry),
 		widget.NewFormItem("Password", pass_entry),
+	)
+	adv_content := container.NewVBox(skip_free, skip_all_day, adv_form)
+	accordion := widget.NewAccordion(widget.NewAccordionItem("Advanced", adv_content))
+
+	// Pre-open advanced section when editing an entry that already uses it.
+	if cal.BearerToken != "" || cal.Username != "" || cal.SkipFree || cal.SkipAllDay {
+		accordion.Open(0)
 	}
 
-	dialog.ShowForm(title, "Save", "Cancel", items, func(ok bool) {
+	basic_form := widget.NewForm(
+		widget.NewFormItem("URL", url_entry),
+		widget.NewFormItem("Name", name_entry),
+		widget.NewFormItem("Remind me", reminder_row),
+	)
+
+	content := container.NewVBox(basic_form, accordion)
+
+	dlg := dialog.NewCustomConfirm(title, "Save", "Cancel", content, func(ok bool) {
 		if !ok {
 			on_done()
 			return
 		}
 		cal.URL = strings.TrimSpace(url_entry.Text)
 		cal.Name = strings.TrimSpace(name_entry.Text)
-		cal.ReminderMinutes = str_to_int_slice(reminder_entry.Text)
+		cal.ReminderMinutes = nil
+		for i, c := range preset_checks {
+			if c.Checked {
+				cal.ReminderMinutes = append(cal.ReminderMinutes, preset_mins[i])
+			}
+		}
 		if len(cal.ReminderMinutes) == 0 {
 			cal.ReminderMinutes = []int{5}
 		}
@@ -193,6 +235,20 @@ func show_calendar_dialog(win fyne.Window, cal *config.CalendarConfig, title str
 		cal.Password = pass_entry.Text
 		on_done()
 	}, win)
+	dlg.Resize(fyne.NewSize(420, 0))
+	dlg.Show()
+}
+
+// reminder_summary formats reminder minutes for display in the calendar list.
+func reminder_summary(mins []int) string {
+	if len(mins) == 0 {
+		return "5 min reminder"
+	}
+	parts := make([]string, len(mins))
+	for i, m := range mins {
+		parts[i] = strconv.Itoa(m) + " min"
+	}
+	return strings.Join(parts, ", ") + " reminder"
 }
 
 func do_test_fetch(win fyne.Window, raw_url string) {
@@ -249,18 +305,27 @@ func build_webhooks_tab(win fyne.Window, s *state) *fyne.Container {
 
 	var refresh func()
 	refresh = func() {
-		objects := make([]fyne.CanvasObject, 0, len(s.webhooks)+1)
+		objects := make([]fyne.CanvasObject, 0, len(s.webhooks)+2)
+
+		if len(s.webhooks) == 0 {
+			hint := widget.NewLabel("No webhooks configured. Add one to get notified in Slack, Discord, ntfy, or any custom endpoint.")
+			hint.Wrapping = fyne.TextWrapWord
+			objects = append(objects, hint, widget.NewSeparator())
+		}
+
 		for i := range s.webhooks {
 			i := i
 			wh := s.webhooks[i]
-			name_label := widget.NewLabel(fmt.Sprintf("%d. %s", i+1, wh.Format))
+			name_label := widget.NewLabel(format_display_name(wh.Format))
 			name_label.TextStyle = fyne.TextStyle{Bold: true}
 			url_label := widget.NewLabel(mask_url(wh.URL))
 			url_label.Wrapping = fyne.TextWrapWord
-			detail := container.NewVBox(name_label, url_label)
+			scope_label := widget.NewLabel(webhook_scope_summary(wh.Calendars, s.calendars))
+			scope_label.TextStyle = fyne.TextStyle{Italic: true}
+			detail := container.NewVBox(name_label, url_label, scope_label)
 
 			edit_btn := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
-				show_webhook_dialog(win, &s.webhooks[i], "Edit Webhook", refresh)
+				show_webhook_dialog(win, &s.webhooks[i], "Edit Webhook", s.calendars, refresh)
 			})
 			test_btn := widget.NewButtonWithIcon("", theme.ConfirmIcon(), func() {
 				do_test_webhook(win, s.webhooks[i])
@@ -278,7 +343,7 @@ func build_webhooks_tab(win fyne.Window, s *state) *fyne.Container {
 			fresh := config.WebhookConfig{Format: config.FormatJSON}
 			s.webhooks = append(s.webhooks, fresh)
 			last := len(s.webhooks) - 1
-			show_webhook_dialog(win, &s.webhooks[last], "Add Webhook", func() {
+			show_webhook_dialog(win, &s.webhooks[last], "Add Webhook", s.calendars, func() {
 				if s.webhooks[last].URL == "" {
 					s.webhooks = s.webhooks[:last]
 				}
@@ -293,43 +358,130 @@ func build_webhooks_tab(win fyne.Window, s *state) *fyne.Container {
 	return box
 }
 
-func show_webhook_dialog(win fyne.Window, wh *config.WebhookConfig, title string, on_done func()) {
+// format_display_name returns a human-friendly label for a webhook format.
+func format_display_name(f config.WebhookFormat) string {
+	switch f {
+	case config.FormatJSON:
+		return "JSON"
+	case config.FormatDiscord:
+		return "Discord"
+	case config.FormatSlack:
+		return "Slack"
+	case config.FormatNtfy:
+		return "ntfy"
+	default:
+		return string(f)
+	}
+}
+
+// webhook_scope_summary returns a readable string for which calendars a webhook covers.
+func webhook_scope_summary(cal_indices []int, cals []config.CalendarConfig) string {
+	if len(cal_indices) == 0 {
+		return "All calendars"
+	}
+	names := make([]string, 0, len(cal_indices))
+	for _, idx := range cal_indices {
+		if idx >= 1 && idx <= len(cals) && cals[idx-1].Name != "" {
+			names = append(names, cals[idx-1].Name)
+		} else {
+			names = append(names, fmt.Sprintf("Calendar %d", idx))
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+func show_webhook_dialog(win fyne.Window, wh *config.WebhookConfig, title string, cals []config.CalendarConfig, on_done func()) {
 	url_entry := widget.NewEntry()
 	url_entry.SetPlaceHolder("https://…")
 	url_entry.SetText(wh.URL)
 
-	format_sel := widget.NewSelect(
-		[]string{string(config.FormatJSON), string(config.FormatDiscord), string(config.FormatSlack), string(config.FormatNtfy)},
-		nil,
-	)
-	format_sel.SetSelected(string(wh.Format))
+	format_opts := []string{"JSON", "Discord", "Slack", "ntfy"}
+	format_sel := widget.NewSelect(format_opts, nil)
+	format_sel.SetSelected(format_display_name(wh.Format))
 
-	headers_entry := widget.NewEntry()
-	headers_entry.SetPlaceHolder("Authorization: Bearer token")
-	headers_entry.SetText(format_headers_text(wh.Headers))
-
-	cals_entry := widget.NewEntry()
-	cals_entry.SetPlaceHolder("1, 2  (blank = all)")
-	cals_entry.SetText(int_slice_to_str(wh.Calendars))
-
-	items := []*widget.FormItem{
-		widget.NewFormItem("URL", url_entry),
-		widget.NewFormItem("Format", format_sel),
-		widget.NewFormItem("Headers", headers_entry),
-		widget.NewFormItem("Calendars", cals_entry),
+	// Calendar filter — one checkbox per configured calendar.
+	cal_checks := make([]*widget.Check, len(cals))
+	for i, c := range cals {
+		name := c.Name
+		if name == "" {
+			name = fmt.Sprintf("Calendar %d", i+1)
+		}
+		cal_checks[i] = widget.NewCheck(name, nil)
+		for _, idx := range wh.Calendars {
+			if idx == i+1 {
+				cal_checks[i].SetChecked(true)
+			}
+		}
 	}
 
-	dialog.ShowForm(title, "Save", "Cancel", items, func(ok bool) {
+	headers_entry := widget.NewMultiLineEntry()
+	headers_entry.SetPlaceHolder("Authorization: Bearer token\nX-Custom: value")
+	headers_entry.SetText(format_headers_text(wh.Headers))
+	headers_entry.SetMinRowsVisible(3)
+
+	// Build advanced section content.
+	adv_items := []fyne.CanvasObject{}
+	if len(cals) > 0 {
+		cal_scope_label := widget.NewLabel("Apply to calendars (empty = all):")
+		adv_items = append(adv_items, cal_scope_label)
+		for _, c := range cal_checks {
+			adv_items = append(adv_items, c)
+		}
+		adv_items = append(adv_items, widget.NewSeparator())
+	}
+	adv_items = append(adv_items,
+		widget.NewForm(widget.NewFormItem("Headers", headers_entry)),
+	)
+	adv_content := container.NewVBox(adv_items...)
+	accordion := widget.NewAccordion(widget.NewAccordionItem("Advanced", adv_content))
+
+	// Pre-open if there are already advanced settings applied.
+	if len(wh.Calendars) > 0 || len(wh.Headers) > 0 {
+		accordion.Open(0)
+	}
+
+	basic_form := widget.NewForm(
+		widget.NewFormItem("URL", url_entry),
+		widget.NewFormItem("Format", format_sel),
+	)
+	content := container.NewVBox(basic_form, accordion)
+
+	dlg := dialog.NewCustomConfirm(title, "Save", "Cancel", content, func(ok bool) {
 		if !ok {
 			on_done()
 			return
 		}
 		wh.URL = strings.TrimSpace(url_entry.Text)
-		wh.Format = config.WebhookFormat(format_sel.Selected)
+		wh.Format = display_name_to_format(format_sel.Selected)
 		wh.Headers = parse_headers_text(headers_entry.Text)
-		wh.Calendars = str_to_int_slice(cals_entry.Text)
+		wh.Calendars = nil
+		for i, c := range cal_checks {
+			if c.Checked {
+				wh.Calendars = append(wh.Calendars, i+1)
+			}
+		}
+		// All calendars selected is equivalent to none (all).
+		if len(wh.Calendars) == len(cals) && len(cals) > 0 {
+			wh.Calendars = nil
+		}
 		on_done()
 	}, win)
+	dlg.Resize(fyne.NewSize(400, 0))
+	dlg.Show()
+}
+
+// display_name_to_format converts a Select display name back to a WebhookFormat.
+func display_name_to_format(name string) config.WebhookFormat {
+	switch name {
+	case "Discord":
+		return config.FormatDiscord
+	case "Slack":
+		return config.FormatSlack
+	case "ntfy":
+		return config.FormatNtfy
+	default:
+		return config.FormatJSON
+	}
 }
 
 func do_test_webhook(win fyne.Window, wh config.WebhookConfig) {
@@ -347,8 +499,40 @@ func do_test_webhook(win fyne.Window, wh config.WebhookConfig) {
 // ---- General tab ---------------------------------------------------------
 
 func build_general_tab(a fyne.App, s *state) *fyne.Container {
+	desktop_check := widget.NewCheck("Desktop notifications", func(v bool) {
+		s.cfg.DesktopNotifications = v
+	})
+	desktop_check.SetChecked(s.cfg.DesktopNotifications)
+
+	login_check := widget.NewCheck("Start at login", func(v bool) {
+		s.cfg.StartAtLogin = v
+	})
+	login_check.SetChecked(s.cfg.StartAtLogin)
+
+	agenda_check := widget.NewCheck("Send daily meeting agenda at", func(v bool) {
+		s.cfg.DailyAgendaEnabled = v
+	})
+	agenda_check.SetChecked(s.cfg.DailyAgendaEnabled)
+
+	agenda_time_entry := widget.NewEntry()
+	agenda_time_entry.SetPlaceHolder("08:00")
+	if s.cfg.DailyAgendaTime != "" {
+		agenda_time_entry.SetText(s.cfg.DailyAgendaTime)
+	}
+	agenda_time_entry.OnChanged = func(v string) { s.cfg.DailyAgendaTime = v }
+
+	agenda_row := container.NewBorder(nil, nil, nil, agenda_time_entry, agenda_check)
+
+	test_btn := widget.NewButton("Send test notification", func() {
+		a.SendNotification(&fyne.Notification{
+			Title:   "You're Missing a Meeting",
+			Content: "Notifications are working correctly.",
+		})
+	})
+
+	// Advanced settings — most users will never need these.
 	tz_entry := widget.NewEntry()
-	tz_entry.SetPlaceHolder("America/New_York")
+	tz_entry.SetPlaceHolder("system default  (e.g. America/New_York)")
 	tz_entry.SetText(s.cfg.Timezone)
 	tz_entry.OnChanged = func(v string) { s.cfg.Timezone = v }
 
@@ -368,46 +552,22 @@ func build_general_tab(a fyne.App, s *state) *fyne.Container {
 		}
 	}
 
-	desktop_check := widget.NewCheck("Enable desktop notifications", func(v bool) {
-		s.cfg.DesktopNotifications = v
-	})
-	desktop_check.SetChecked(s.cfg.DesktopNotifications)
-
-	login_check := widget.NewCheck("Start at login", func(v bool) {
-		s.cfg.StartAtLogin = v
-	})
-	login_check.SetChecked(s.cfg.StartAtLogin)
-
-	agenda_check := widget.NewCheck("Send daily meeting agenda", func(v bool) {
-		s.cfg.DailyAgendaEnabled = v
-	})
-	agenda_check.SetChecked(s.cfg.DailyAgendaEnabled)
-
-	agenda_time_entry := widget.NewEntry()
-	agenda_time_entry.SetPlaceHolder("08:00")
-	if s.cfg.DailyAgendaTime != "" {
-		agenda_time_entry.SetText(s.cfg.DailyAgendaTime)
-	}
-	agenda_time_entry.OnChanged = func(v string) { s.cfg.DailyAgendaTime = v }
-
-	test_btn := widget.NewButton("Send test notification", func() {
-		a.SendNotification(&fyne.Notification{
-			Title:   "You're Missing a Meeting",
-			Content: "Notifications are working correctly.",
-		})
-	})
-
-	form := widget.NewForm(
+	adv_form := widget.NewForm(
 		widget.NewFormItem("Timezone", tz_entry),
-		widget.NewFormItem("Check interval (s)", interval_entry),
+		widget.NewFormItem("Check every (s)", interval_entry),
 		widget.NewFormItem("Late window (min)", late_window_entry),
-		widget.NewFormItem("", desktop_check),
-		widget.NewFormItem("", login_check),
-		widget.NewFormItem("", agenda_check),
-		widget.NewFormItem("Agenda time (HH:MM)", agenda_time_entry),
 	)
+	accordion := widget.NewAccordion(widget.NewAccordionItem("Advanced", adv_form))
 
-	return container.NewVBox(form, test_btn)
+	return container.NewVBox(
+		desktop_check,
+		login_check,
+		agenda_row,
+		widget.NewSeparator(),
+		test_btn,
+		widget.NewSeparator(),
+		accordion,
+	)
 }
 
 // ---- Import / Export -----------------------------------------------------
@@ -424,15 +584,11 @@ func show_import_dialog(win fyne.Window, s *state, on_imported func()) {
 			dialog.ShowError(fmt.Errorf("read .env: %v", err), win)
 			return
 		}
-
-		// Write to a temp file so LoadSettings can re-read it.
-		// We re-use a simple approach: parse inline.
 		_, imported, err := config.LoadSettingsFromReader(bytes.NewReader(data))
 		if err != nil {
 			dialog.ShowError(fmt.Errorf("parse .env: %v", err), win)
 			return
 		}
-
 		s.calendars = imported.Calendars
 		s.webhooks = imported.Webhooks
 		s.cfg = imported
@@ -447,7 +603,6 @@ func show_export_dialog(win fyne.Window, s *state) {
 			return
 		}
 		defer wc.Close()
-
 		s.cfg.Calendars = s.calendars
 		s.cfg.Webhooks = s.webhooks
 		ef := config.NewEnvFile()
@@ -495,6 +650,8 @@ func str_to_int_slice(s string) []int {
 	return out
 }
 
+// format_headers_text serialises a headers map as newline-separated "Key: Value" lines.
+// Newlines (not commas) are used so that values containing commas are preserved correctly.
 func format_headers_text(h map[string]string) string {
 	if len(h) == 0 {
 		return ""
@@ -503,21 +660,22 @@ func format_headers_text(h map[string]string) string {
 	for k, v := range h {
 		parts = append(parts, k+": "+v)
 	}
-	return strings.Join(parts, ", ")
+	return strings.Join(parts, "\n")
 }
 
+// parse_headers_text parses newline-separated "Key: Value" lines into a map.
 func parse_headers_text(s string) map[string]string {
 	if strings.TrimSpace(s) == "" {
 		return nil
 	}
 	out := map[string]string{}
-	for _, part := range strings.Split(s, ",") {
-		idx := strings.IndexByte(part, ':')
+	for _, line := range strings.Split(s, "\n") {
+		idx := strings.IndexByte(line, ':')
 		if idx < 0 {
 			continue
 		}
-		k := strings.TrimSpace(part[:idx])
-		v := strings.TrimSpace(part[idx+1:])
+		k := strings.TrimSpace(line[:idx])
+		v := strings.TrimSpace(line[idx+1:])
 		if k != "" {
 			out[k] = v
 		}
