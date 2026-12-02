@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -150,7 +151,7 @@ func main() {
 	if len(validation_errs) == 0 {
 		eng.Start()
 	} else {
-		log.Printf("ymm %s: config invalid, opening settings", version)
+		log.Printf("ymm %s: config invalid, opening settings: %v", version, errors.Join(validation_errs...))
 		on_settings()
 	}
 

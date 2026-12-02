@@ -3,6 +3,7 @@ package settings
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -57,6 +58,10 @@ func Show(a fyne.App, cfg config.Settings, on_save OnSaveFunc) fyne.Window {
 	save_btn := widget.NewButton("Save", func() {
 		s.cfg.Calendars = s.calendars
 		s.cfg.Webhooks = s.webhooks
+		if errs := config.Validate(s.cfg); len(errs) > 0 {
+			dialog.ShowError(errors.Join(errs...), win)
+			return
+		}
 		on_save(s.cfg)
 		dialog.ShowInformation("Saved", "Settings saved successfully.", win)
 	})
