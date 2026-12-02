@@ -24,11 +24,11 @@ const alert_duration = 5 * time.Minute
 type Manager struct {
 	fyneApp        fyne.App
 	deskApp        desktop.App // nil when tray is unavailable
+	eng            *engine.Engine
 	on_settings    func()
 	mu             sync.Mutex
-	eng            *engine.Engine
-	paused         bool
 	last_alert_at  time.Time
+	icon_alerted   bool   // which icon the tray currently shows
 	update_version string // non-empty when a newer release is available
 }
 
@@ -41,8 +41,13 @@ func New(a fyne.App, eng *engine.Engine, on_settings func()) *Manager {
 	}
 	if desk, ok := a.(desktop.App); ok {
 		m.deskApp = desk
-		desk.SetSystemTrayIcon(assets.IconNormal())
-		m.refresh()
+		// The tray picks up the app icon when it starts. Setting the tray icon
+		// directly before the first menu exists just logs "tray not ready yet".
+		if a.Icon() == nil {
+			a.SetIcon(assets.IconNormal())
+		}
+		// New runs on the main goroutine before the event loop starts.
+		m.rebuild()
 	}
 	return m
 }
@@ -61,33 +66,16 @@ func (m *Manager) StartPeriodicUpdate() {
 	}()
 }
 
-// SetEngine points the tray at a replacement engine (e.g. after settings
-// are saved) and carries the current pause state over to it.
-func (m *Manager) SetEngine(eng *engine.Engine) {
-	m.mu.Lock()
-	m.eng = eng
-	paused := m.paused
-	m.mu.Unlock()
-	eng.SetPaused(paused)
-	m.refresh()
+// Update forces an immediate menu refresh. Safe to call from any goroutine.
+func (m *Manager) Update() {
+	if m.deskApp != nil {
+		m.refresh()
+	}
 }
 
 // IsPaused reports whether alerts are currently paused.
 func (m *Manager) IsPaused() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.paused
-}
-
-// TogglePause pauses or resumes all alerts.
-func (m *Manager) TogglePause() {
-	m.mu.Lock()
-	m.paused = !m.paused
-	paused := m.paused
-	eng := m.eng
-	m.mu.Unlock()
-	eng.SetPaused(paused)
-	m.refresh()
+	return m.eng.Paused()
 }
 
 // SetAlerted marks that an alert just fired, switching the tray icon to the
@@ -108,30 +96,49 @@ func (m *Manager) SetUpdateAvailable(version string) {
 	m.refresh()
 }
 
+// refresh rebuilds the icon and menu. It is called from the engine, ticker
+// and updater goroutines, and Fyne requires UI calls to be marshalled onto
+// its main goroutine. fyne.Do is asynchronous, so this never blocks the caller
+// (the engine may be waiting on the UI thread during a settings save).
 func (m *Manager) refresh() {
 	if m.deskApp == nil {
 		return
 	}
+	fyne.Do(m.rebuild)
+}
+
+// rebuild must run on the Fyne main goroutine.
+func (m *Manager) rebuild() {
 	m.mu.Lock()
-	eng := m.eng
-	is_paused := m.paused
+	is_paused := m.eng.Paused()
 	is_alerted := time.Since(m.last_alert_at) < alert_duration
 	update_ver := m.update_version
 	m.mu.Unlock()
 
-	icon := assets.IconNormal()
-	if is_alerted {
-		icon = assets.IconAlerted()
+	if is_alerted != m.icon_alerted {
+		m.icon_alerted = is_alerted
+		if is_alerted {
+			m.deskApp.SetSystemTrayIcon(assets.IconAlerted())
+		} else {
+			m.deskApp.SetSystemTrayIcon(assets.IconNormal())
+		}
 	}
 
-	header := next_meeting_header(eng.UpcomingMeetings(), time.Now())
+	header := next_meeting_header(m.eng.UpcomingMeetings(), time.Now())
 	header.Disabled = true
 	items := []*fyne.MenuItem{header, fyne.NewMenuItemSeparator()}
-	items = append(items, m.meeting_items(eng)...)
+	items = append(items, m.meeting_items()...)
 	items = append(items, fyne.NewMenuItemSeparator())
 
-	status, _ := eng.Status()
-	status_item := fyne.NewMenuItem("Status: "+status.String(), nil)
+	status, status_err := m.eng.Status()
+	status_text := "Status: " + status.String()
+	if status_err != nil {
+		status_text += " (" + truncate(status_err.Error(), 60) + ")"
+	}
+	if is_paused {
+		status_text = "Status: alerts paused"
+	}
+	status_item := fyne.NewMenuItem(status_text, nil)
 	status_item.Disabled = true
 	items = append(items, status_item)
 
@@ -149,26 +156,24 @@ func (m *Manager) refresh() {
 	if is_paused {
 		pause_label = "Resume alerts"
 	}
-	items = append(items, fyne.NewMenuItem(pause_label, m.TogglePause))
+	items = append(items, fyne.NewMenuItem(pause_label, func() {
+		m.eng.SetPaused(!m.eng.Paused())
+		m.refresh()
+	}))
 
 	items = append(items, fyne.NewMenuItemSeparator())
 	items = append(items, fyne.NewMenuItem("Quit", m.fyneApp.Quit))
 
-	menu := fyne.NewMenu("", items...)
-	// refresh runs from tickers and engine callbacks as well as the UI thread.
-	fyne.Do(func() {
-		m.deskApp.SetSystemTrayIcon(icon)
-		m.deskApp.SetSystemTrayMenu(menu)
-	})
+	m.deskApp.SetSystemTrayMenu(fyne.NewMenu("", items...))
 }
 
-func (m *Manager) meeting_items(eng *engine.Engine) []*fyne.MenuItem {
-	all := eng.UpcomingMeetings()
+func (m *Manager) meeting_items() []*fyne.MenuItem {
+	all := m.eng.UpcomingMeetings()
 	now := time.Now()
 
 	var upcoming []calendar.Meeting
 	for _, meet := range all {
-		if meet.Start.After(now) && meet.Start.Before(now.Add(24*time.Hour)) {
+		if shown_in_tray(meet, now) {
 			upcoming = append(upcoming, meet)
 		}
 	}
@@ -207,11 +212,12 @@ func (m *Manager) meeting_items(eng *engine.Engine) []*fyne.MenuItem {
 			}))
 			children = append(children, fyne.NewMenuItemSeparator())
 		}
-		uid := meet.UID
+		key := meet.Key()
+		eng := m.eng
 		children = append(children,
-			fyne.NewMenuItem("Snooze 5 min", func() { eng.Snooze(uid, 5*time.Minute) }),
-			fyne.NewMenuItem("Snooze 10 min", func() { eng.Snooze(uid, 10*time.Minute) }),
-			fyne.NewMenuItem("Snooze 30 min", func() { eng.Snooze(uid, 30*time.Minute) }),
+			fyne.NewMenuItem("Remind me in 5 min", func() { eng.Snooze(key, 5*time.Minute) }),
+			fyne.NewMenuItem("Remind me in 10 min", func() { eng.Snooze(key, 10*time.Minute) }),
+			fyne.NewMenuItem("Remind me in 30 min", func() { eng.Snooze(key, 30*time.Minute) }),
 		)
 		item.ChildMenu = fyne.NewMenu("", children...)
 		items = append(items, item)
@@ -219,10 +225,23 @@ func (m *Manager) meeting_items(eng *engine.Engine) []*fyne.MenuItem {
 	return items
 }
 
+// shown_in_tray reports whether m belongs in the menu: anything starting in
+// the next 24 hours, plus meetings already under way so the join link stays
+// one click away after the start time.
+func shown_in_tray(m calendar.Meeting, now time.Time) bool {
+	if !m.Start.Before(now.Add(24 * time.Hour)) {
+		return false
+	}
+	if m.Start.After(now) {
+		return true
+	}
+	return !m.IsAllDay && m.End.After(now)
+}
+
 // conflicts reports whether m overlaps with any other meeting in the list.
 func conflicts(m calendar.Meeting, all []calendar.Meeting) bool {
 	for _, other := range all {
-		if other.UID == m.UID {
+		if other.Key() == m.Key() {
 			continue
 		}
 		if m.Start.Before(other.End) && other.Start.Before(m.End) {
@@ -245,13 +264,14 @@ func meeting_label(m calendar.Meeting, now time.Time) string {
 	return fmt.Sprintf("%s — %s", when, truncate(m.Summary, 30))
 }
 
-// truncate shortens s to at most max_len characters, ending in "…" when cut.
-func truncate(s string, max_len int) string {
+// truncate shortens s to at most max characters, counting runes so that
+// non-ASCII titles are never cut in the middle of a character.
+func truncate(s string, max int) string {
 	runes := []rune(s)
-	if len(runes) <= max_len {
+	if len(runes) <= max {
 		return s
 	}
-	return string(runes[:max_len-1]) + "…"
+	return string(runes[:max-1]) + "…"
 }
 
 func open_url(a fyne.App, raw string) {
@@ -259,7 +279,10 @@ func open_url(a fyne.App, raw string) {
 	if err != nil {
 		return
 	}
-	_ = a.OpenURL(u)
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return // never hand an arbitrary scheme from a calendar feed to the OS
+	}
+	go func() { _ = a.OpenURL(u) }()
 }
 
 // next_meeting_header returns a disabled label item showing the soonest
@@ -268,7 +291,7 @@ func next_meeting_header(all []calendar.Meeting, now time.Time) *fyne.MenuItem {
 	var soonest *calendar.Meeting
 	for i := range all {
 		m := &all[i]
-		if m.Start.Before(now) || m.Start.After(now.Add(24*time.Hour)) {
+		if !shown_in_tray(*m, now) {
 			continue
 		}
 		if soonest == nil || m.Start.Before(soonest.Start) {

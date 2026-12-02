@@ -143,3 +143,19 @@ func TestParseHeadersText_ValueWithComma(t *testing.T) {
 		t.Errorf("value with comma: got %q, want %q", got["Accept"], orig["Accept"])
 	}
 }
+
+func TestReindexAfterDelete(t *testing.T) {
+	// Calendars 1,2,3 with a webhook on 1 and 3; deleting 2 renumbers 3 to 2.
+	got := reindex_after_delete([]int{1, 3}, 2)
+	if len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Errorf("got %v, want [1 2]", got)
+	}
+	// Deleting a referenced calendar drops the reference.
+	got = reindex_after_delete([]int{1, 3}, 1)
+	if len(got) != 1 || got[0] != 2 {
+		t.Errorf("got %v, want [2]", got)
+	}
+	if got = reindex_after_delete(nil, 1); len(got) != 0 {
+		t.Errorf("empty list (all calendars) must stay empty, got %v", got)
+	}
+}

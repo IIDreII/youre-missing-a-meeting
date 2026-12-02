@@ -46,17 +46,26 @@ func parseEnvFile(r io.Reader) (*EnvFile, error) {
 	return f, scanner.Err()
 }
 
-// unquoteEnvValue strips a single or double quote pair from a value.
+// unquoteEnvValue strips a single or double quote pair from a value. Inside
+// double quotes it undoes the escaping applied by quoteEnvValue; any other
+// backslash (e.g. a hand-written Windows path) is left alone.
 func unquoteEnvValue(v string) string {
 	v = strings.TrimSpace(v)
 	if len(v) >= 2 {
-		if (v[0] == '"' && v[len(v)-1] == '"') ||
-			(v[0] == '\'' && v[len(v)-1] == '\'') {
+		if v[0] == '"' && v[len(v)-1] == '"' {
+			return envUnescaper.Replace(v[1 : len(v)-1])
+		}
+		if v[0] == '\'' && v[len(v)-1] == '\'' {
 			return v[1 : len(v)-1]
 		}
 	}
 	return v
 }
+
+var (
+	envEscaper   = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	envUnescaper = strings.NewReplacer(`\\`, `\`, `\"`, `"`)
+)
 
 func (f *EnvFile) get(key string) string {
 	for i := len(f.lines) - 1; i >= 0; i-- {
@@ -96,7 +105,7 @@ func (f *EnvFile) delete(key string) {
 
 func quoteEnvValue(v string) string {
 	if strings.ContainsAny(v, " \t\"'\\#") {
-		return `"` + strings.ReplaceAll(v, `"`, `\"`) + `"`
+		return `"` + envEscaper.Replace(v) + `"`
 	}
 	return v
 }

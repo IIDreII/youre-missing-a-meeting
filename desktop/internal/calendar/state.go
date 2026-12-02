@@ -47,6 +47,8 @@ func LoadState(dir string) (*State, error) {
 }
 
 // HasSent reports whether the reminder for uid at minutesBefore was already sent.
+// Callers pass Meeting.Key() so each occurrence of a recurring event is tracked
+// separately.
 func (s *State) HasSent(uid string, minutesBefore int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

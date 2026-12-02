@@ -4,14 +4,19 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"time"
+	// Windows ships no IANA zone database, so without the embedded copy every
+	// TZID in a feed fails to resolve and meeting times silently fall back to UTC.
+	_ "time/tzdata"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/assets"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/autostart"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
@@ -25,6 +30,9 @@ import (
 // version is set at build time by GoReleaser via -ldflags.
 var version = "dev"
 
+// system_local is the OS time zone, kept so the Timezone setting can be cleared.
+var system_local = time.Local
+
 func main() {
 	env_flag := flag.String("env", "", "path to .env file (default: auto-detect)")
 	show_version := flag.Bool("version", false, "print version and exit")
@@ -35,12 +43,26 @@ func main() {
 		return
 	}
 
-	release, activations, err := singleinstance.Acquire()
+	state_dir, err := config.StateDir()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%v; opened its settings window\n", err)
-		os.Exit(1)
+		log.Fatalf("state dir: %v", err)
 	}
-	defer release()
+	if err = os.MkdirAll(state_dir, 0o700); err != nil {
+		log.Fatalf("mkdir state dir: %v", err)
+	}
+	setup_logging(state_dir)
+
+	release, err := singleinstance.Acquire(state_dir)
+	switch {
+	case errors.Is(err, singleinstance.ErrAlreadyRunning):
+		log.Print("another instance is already running; exiting")
+		os.Exit(1)
+	case err != nil:
+		// A broken lock must not keep the app from starting.
+		log.Printf("single-instance lock unavailable: %v", err)
+	default:
+		defer release()
+	}
 
 	env_path := *env_flag
 	if env_path == "" {
@@ -64,14 +86,7 @@ func main() {
 		ef = config.NewEnvFile()
 		cfg = config.DefaultSettings()
 	}
-
-	state_dir, err := config.StateDir()
-	if err != nil {
-		log.Fatalf("state dir: %v", err)
-	}
-	if err = os.MkdirAll(state_dir, 0o700); err != nil {
-		log.Fatalf("mkdir state dir: %v", err)
-	}
+	apply_timezone(cfg.Timezone)
 
 	state, err := calendar.LoadState(state_dir)
 	if err != nil {
@@ -79,37 +94,48 @@ func main() {
 	}
 
 	a := app.NewWithID("com.dirtybirthdaycake.ymm")
+	// Used for the settings window and as the picture in notifications.
+	a.SetIcon(assets.IconNormal())
 
 	var settings_win fyne.Window
 	var tray_mgr *tray.Manager
 
+	// Called from the engine goroutine; Fyne calls must go through fyne.Do.
 	notify_fn := func(title, body string) {
+		fyne.Do(func() {
+			// A panic here would unwind the UI loop and kill the app.
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("desktop notification failed: %v", r)
+				}
+			}()
+			a.SendNotification(&fyne.Notification{
+				Title:   title,
+				Content: body,
+			})
+		})
 		if tray_mgr != nil {
 			tray_mgr.SetAlerted()
 		}
-		// A panic here would kill the engine goroutine and with it the app.
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("desktop notification failed: %v", r)
-			}
-		}()
-		a.SendNotification(&fyne.Notification{
-			Title:   title,
-			Content: body,
-		})
 	}
 
 	snooze_file := filepath.Join(state_dir, "snooze.json")
+	// One engine for the life of the process: the tray keeps a pointer to it,
+	// so settings changes restart it in place rather than replacing it.
 	eng := engine.New(cfg, state, notify_fn, snooze_file)
 
 	exec_path, exec_err := os.Executable()
 
-	on_save := func(new_cfg config.Settings) {
+	on_save := func(new_cfg config.Settings) error {
+		if errs := config.Validate(new_cfg); len(errs) > 0 {
+			return errors.Join(errs...)
+		}
 		if env_path == "" {
 			env_path = filepath.Join(state_dir, ".env")
 		}
 		if save_err := config.SaveSettings(ef, new_cfg, env_path); save_err != nil {
 			log.Printf("save settings: %v", save_err)
+			return fmt.Errorf("could not write %s: %w", env_path, save_err)
 		}
 		if exec_err == nil {
 			if as_err := autostart.Set(new_cfg.StartAtLogin, exec_path); as_err != nil {
@@ -118,13 +144,13 @@ func main() {
 		}
 		cfg = new_cfg
 		eng.Stop()
-		eng = engine.New(new_cfg, state, notify_fn, snooze_file)
+		apply_timezone(new_cfg.Timezone)
+		eng.UpdateSettings(new_cfg)
+		eng.Start()
 		if tray_mgr != nil {
-			tray_mgr.SetEngine(eng)
+			tray_mgr.Update()
 		}
-		if errs := config.Validate(new_cfg); len(errs) == 0 {
-			eng.Start()
-		}
+		return nil
 	}
 
 	on_settings := func() {
@@ -139,12 +165,6 @@ func main() {
 
 	tray_mgr = tray.New(a, eng, on_settings)
 	tray_mgr.StartPeriodicUpdate()
-
-	go func() {
-		for range activations {
-			fyne.Do(on_settings)
-		}
-	}()
 
 	// Background update checker: waits 15 s then polls every 24 h.
 	go func() {
@@ -163,11 +183,45 @@ func main() {
 	if len(validation_errs) == 0 {
 		eng.Start()
 	} else {
-		log.Printf("ymm %s: config invalid, opening settings: %v", version, errors.Join(validation_errs...))
+		log.Printf("ymm %s: config invalid, opening settings", version)
 		on_settings()
 	}
 
 	a.Run()
 
 	eng.Stop()
+}
+
+// apply_timezone makes the Timezone setting the process-wide local zone, which
+// is what meeting times are displayed in and what floating/all-day events are
+// interpreted in. An empty or unknown name means the OS zone. Call only while
+// the engine is stopped.
+func apply_timezone(name string) {
+	loc := system_local
+	if name != "" {
+		if named, err := time.LoadLocation(name); err == nil {
+			loc = named
+		} else {
+			log.Printf("timezone %q: %v; using system zone", name, err)
+		}
+	}
+	time.Local = loc
+}
+
+// setup_logging mirrors the log to ymm.log in the state directory. The
+// Windows release is a GUI-subsystem binary with no console, so without a
+// file there is nowhere to look when something goes wrong.
+func setup_logging(state_dir string) {
+	const max_log_bytes = 1 << 20
+	path := filepath.Join(state_dir, "ymm.log")
+	if info, err := os.Stat(path); err == nil && info.Size() > max_log_bytes {
+		_ = os.Rename(path, path+".old")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	// File first: io.MultiWriter stops at the first failing writer, and
+	// stderr is not writable in a GUI-subsystem process.
+	log.SetOutput(io.MultiWriter(f, os.Stderr))
 }

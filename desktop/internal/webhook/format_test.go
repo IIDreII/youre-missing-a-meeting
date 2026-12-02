@@ -109,9 +109,10 @@ func TestFormatNtfy(t *testing.T) {
 }
 
 func TestFormatNtfy_StartingNow(t *testing.T) {
+	r := makeReminder("All Hands", 0)
 	payload, err := Format(config.FormatNtfy, Payload{
-		Reminder: makeReminder("All Hands", 0),
-		Now:      time.Now(),
+		Reminder: r,
+		Now:      r.Meeting.Start,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +134,7 @@ func TestFormat_LateReminderStatesTimeRemaining(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(slack), "Meeting in 6 minutes") {
+	if !strings.Contains(string(slack), "Meeting in 6 min") {
 		t.Errorf("slack text should state 6 minutes remaining, got %s", slack)
 	}
 
@@ -141,7 +142,7 @@ func TestFormat_LateReminderStatesTimeRemaining(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(ntfy), `"title":"Meeting in 6 minutes"`) {
+	if !strings.Contains(string(ntfy), `"title":"Meeting in 6 min"`) {
 		t.Errorf("ntfy title should state 6 minutes remaining, got %s", ntfy)
 	}
 
@@ -156,25 +157,5 @@ func TestFormat_LateReminderStatesTimeRemaining(t *testing.T) {
 	if body["minutes_before"].(float64) != 15 || body["minutes_until_start"].(float64) != 6 {
 		t.Errorf("minutes_before = %v, minutes_until_start = %v, want 15 and 6",
 			body["minutes_before"], body["minutes_until_start"])
-	}
-}
-
-func TestMinutesLabel(t *testing.T) {
-	cases := []struct {
-		n    int
-		want string
-	}{
-		{0, "now"},
-		{1, "1 minute"},
-		{5, "5 minutes"},
-		{60, "1 hour"},
-		{90, "1h30m"},
-		{120, "2 hours"},
-	}
-	for _, c := range cases {
-		got := minutesLabel(c.n)
-		if got != c.want {
-			t.Errorf("minutesLabel(%d) = %q, want %q", c.n, got, c.want)
-		}
 	}
 }

@@ -104,7 +104,11 @@ func TestDispatch_PausedDropsReminder(t *testing.T) {
 	e.SetPaused(true)
 	e.Start()
 	deadline := time.After(2 * time.Second)
-	for !s.HasSent("dispatch-test@test", 5) {
+	is_sent := func() bool {
+		meetings := e.UpcomingMeetings()
+		return len(meetings) == 1 && s.HasSent(meetings[0].Key(), 5)
+	}
+	for !is_sent() {
 		select {
 		case <-deadline:
 			e.Stop()

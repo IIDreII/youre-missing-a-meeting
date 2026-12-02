@@ -3,9 +3,11 @@ package calendar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -46,7 +48,13 @@ func Fetch(ctx context.Context, rawURL string, auth *FetchAuth) ([]byte, error) 
 
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch failed") // no URL in error
+		// *url.Error embeds the full URL (which may carry a secret token),
+		// so report only the underlying cause.
+		var url_err *url.Error
+		if errors.As(err, &url_err) {
+			return nil, fmt.Errorf("fetch failed: %w", url_err.Err)
+		}
+		return nil, fmt.Errorf("fetch failed")
 	}
 	defer resp.Body.Close()
 
@@ -68,8 +76,12 @@ func Fetch(ctx context.Context, rawURL string, auth *FetchAuth) ([]byte, error) 
 
 // normalizeURL converts webcal:// to https://.
 func normalizeURL(u string) string {
-	if strings.HasPrefix(u, "webcal://") {
-		return "https://" + u[len("webcal://"):]
+	u = strings.TrimSpace(u)
+	if len(u) >= 9 && strings.EqualFold(u[:9], "webcal://") {
+		return "https://" + u[9:]
+	}
+	if len(u) >= 10 && strings.EqualFold(u[:10], "webcals://") {
+		return "https://" + u[10:]
 	}
 	return u
 }

@@ -235,9 +235,9 @@ second_status=0
 sleep 1
 if [ "$second_status" -ne 0 ] && grep -q 'already running' "$log_dir/second_launch.log" \
     && kill -0 "$ymm_pid" 2>/dev/null; then
-    check ok "second launch defers to the running instance"
+    check ok "second launch exits and leaves the running instance up"
 else
-    check fail "second launch defers to the running instance (exit $second_status: $(cat "$log_dir/second_launch.log"))"
+    check fail "second launch exits and leaves the running instance up (exit $second_status: $(cat "$log_dir/second_launch.log"))"
 fi
 
 if [ "$failures" -gt 0 ]; then

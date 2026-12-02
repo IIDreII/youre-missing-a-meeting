@@ -21,9 +21,10 @@ func TestShow_OpensAndCloses(t *testing.T) {
 	}
 
 	saved := false
-	win := Show(a, cfg, func(new_cfg config.Settings) {
+	win := Show(a, cfg, func(new_cfg config.Settings) error {
 		saved = true
 		_ = saved
+		return nil
 	})
 	if win == nil {
 		t.Fatal("Show() returned nil window")
@@ -35,7 +36,7 @@ func TestShow_EmptyConfig(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
 
-	win := Show(a, config.DefaultSettings(), func(config.Settings) {})
+	win := Show(a, config.DefaultSettings(), func(config.Settings) error { return nil })
 	if win == nil {
 		t.Fatal("Show() returned nil window for empty config")
 	}
@@ -60,7 +61,7 @@ func TestShow_ManyCalendarsAndWebhooks(t *testing.T) {
 		})
 	}
 
-	win := Show(a, cfg, func(config.Settings) {})
+	win := Show(a, cfg, func(config.Settings) error { return nil })
 	if win == nil {
 		t.Fatal("Show() returned nil window for multi-calendar config")
 	}
@@ -77,8 +78,9 @@ func TestShow_SaveCallback(t *testing.T) {
 	cfg.Timezone = "America/New_York"
 
 	var received config.Settings
-	win := Show(a, cfg, func(new_cfg config.Settings) {
+	win := Show(a, cfg, func(new_cfg config.Settings) error {
 		received = new_cfg
+		return nil
 	})
 
 	// Simulate clicking Save via the button (Fyne test driver supports this).
@@ -107,7 +109,7 @@ func TestShow_WebhookWithAdvancedOpen(t *testing.T) {
 		},
 	}
 
-	win := Show(a, cfg, func(config.Settings) {})
+	win := Show(a, cfg, func(config.Settings) error { return nil })
 	if win == nil {
 		t.Fatal("Show() returned nil window")
 	}
@@ -132,7 +134,7 @@ func TestShow_CalendarWithAuth(t *testing.T) {
 		},
 	}
 
-	win := Show(a, cfg, func(config.Settings) {})
+	win := Show(a, cfg, func(config.Settings) error { return nil })
 	if win == nil {
 		t.Fatal("Show() returned nil window")
 	}
@@ -154,7 +156,7 @@ func TestShow_CalendarWithBasicAuth(t *testing.T) {
 		},
 	}
 
-	win := Show(a, cfg, func(config.Settings) {})
+	win := Show(a, cfg, func(config.Settings) error { return nil })
 	if win == nil {
 		t.Fatal("Show() returned nil window")
 	}

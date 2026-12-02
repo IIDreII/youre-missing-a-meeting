@@ -32,6 +32,7 @@ builds:
     goarch: [amd64]
     ldflags:
       - -s -w
+      # GUI subsystem: without this Windows opens a console window with the app.
       - -H windowsgui
       - -X main.version={{.Version}}
 

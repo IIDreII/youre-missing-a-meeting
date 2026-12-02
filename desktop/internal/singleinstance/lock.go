@@ -1,65 +1,24 @@
+// Package singleinstance stops a second copy of ymm from running alongside
+// the first (two copies would each send every reminder).
 package singleinstance
 
-import (
-	"bufio"
-	"errors"
-	"net"
-	"time"
-)
-
-// lock_addr is an arbitrary local TCP address used as a single-instance lock.
-// Port 47293 is unregistered and unlikely to conflict.
-const lock_addr = "127.0.0.1:47293"
-
-const activate_msg = "ymm-activate\n"
+import "errors"
 
 // ErrAlreadyRunning is returned by Acquire when another instance holds the lock.
 var ErrAlreadyRunning = errors.New("ymm is already running")
 
-// Acquire tries to bind the lock address. While the lock is held, each later
-// launch sends a value on the returned channel so the running instance can
-// bring itself forward; the channel closes on release. If another instance
-// already holds the lock, it is asked to come forward and ErrAlreadyRunning
-// is returned.
-func Acquire() (func(), <-chan struct{}, error) {
-	ln, err := net.Listen("tcp", lock_addr)
-	if err != nil {
-		activate_running_instance()
-		return nil, nil, ErrAlreadyRunning
-	}
-
-	activations := make(chan struct{}, 1)
-	go func() {
-		defer close(activations)
-		for {
-			conn, accept_err := ln.Accept()
-			if accept_err != nil {
-				return
-			}
-			if is_activation(conn) {
-				select {
-				case activations <- struct{}{}:
-				default:
-				}
-			}
-		}
-	}()
-	return func() { ln.Close() }, activations, nil
-}
-
-func is_activation(conn net.Conn) bool {
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
-	line, err := bufio.NewReader(conn).ReadString('\n')
-	return err == nil && line == activate_msg
-}
-
-func activate_running_instance() {
-	conn, err := net.DialTimeout("tcp", lock_addr, time.Second)
-	if err != nil {
-		return
-	}
-	defer conn.Close()
-	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
-	_, _ = conn.Write([]byte(activate_msg))
+// Acquire takes the per-user instance lock. dir is a directory private to the
+// user (the app's settings directory) that holds the lock file on Unix; it is
+// deliberately not a shared location such as /tmp, where another local user
+// could pre-create or hold the file. Windows ignores dir. It returns ErrAlreadyRunning if
+// another instance holds it; any other error means the lock itself could not
+// be set up, which callers should treat as non-fatal. The returned func
+// releases the lock.
+//
+// The lock is an OS object (a named mutex on Windows, flock elsewhere) that
+// the kernel drops when the process dies. An earlier version bound a fixed
+// localhost TCP port instead, which wrongly reported "already running" on
+// machines where that port was reserved or taken by unrelated software.
+func Acquire(dir string) (func(), error) {
+	return acquire(dir)
 }

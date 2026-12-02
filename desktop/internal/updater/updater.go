@@ -50,10 +50,11 @@ func latestTagFromURL(api_url string) (string, error) {
 
 // IsNewer reports whether latest is a strictly newer semantic version than
 // current. current is the version ldflags variable (e.g. "1.2.3" or "dev");
-// anything that is not a valid version never triggers an update.
+// anything that is not a valid version never triggers an update. Pre-release
+// ordering applies, so a final release is offered to its release candidates.
 func IsNewer(latest, current string) bool {
-	latest_v := "v" + strings.TrimPrefix(latest, "v")
-	current_v := "v" + strings.TrimPrefix(current, "v")
+	latest_v := "v" + strings.TrimPrefix(strings.TrimSpace(latest), "v")
+	current_v := "v" + strings.TrimPrefix(strings.TrimSpace(current), "v")
 	if !semver.IsValid(latest_v) || !semver.IsValid(current_v) {
 		return false
 	}

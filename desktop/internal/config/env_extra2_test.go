@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -168,5 +169,50 @@ func TestCalendarLabel_Second(t *testing.T) {
 func TestWebhookLabel_Second(t *testing.T) {
 	if webhookLabel(1) != "webhook 2" {
 		t.Errorf("webhookLabel(1) = %q", webhookLabel(1))
+	}
+}
+
+// Values containing quotes and backslashes must survive a save/load cycle.
+func TestEnvQuoting_RoundTrip(t *testing.T) {
+	for _, value := range []string{
+		`plain`,
+		`has space`,
+		`say "hi"`,
+		`C:\Users\me\cal dir`,
+		`trailing\`,
+		`mixed \" already`,
+		`p@ss#word`,
+	} {
+		ef := NewEnvFile()
+		ef.set("KEY", value)
+		var buf bytes.Buffer
+		if err := ef.writeTo(&buf); err != nil {
+			t.Fatal(err)
+		}
+		back, err := parseEnvFile(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := back.get("KEY"); got != value {
+			t.Errorf("round trip of %q gave %q", value, got)
+		}
+	}
+}
+
+// Regression: an ntfy webhook used to be read back as plain JSON and was
+// rejected by Validate, so it could never be saved and kept.
+func TestNtfyFormat_LoadsAndValidates(t *testing.T) {
+	src := "OUTLOOK_ALERTS_CALENDAR_URL=https://example.com/cal.ics\n" +
+		"OUTLOOK_ALERTS_WEBHOOK_URL=https://ntfy.sh/my-topic\n" +
+		"OUTLOOK_ALERTS_WEBHOOK_FORMAT=ntfy\n"
+	_, s, err := LoadSettingsFromReader(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Webhooks) != 1 || s.Webhooks[0].Format != FormatNtfy {
+		t.Fatalf("ntfy format not preserved: %+v", s.Webhooks)
+	}
+	if errs := Validate(s); len(errs) != 0 {
+		t.Errorf("ntfy webhook should validate, got %v", errs)
 	}
 }

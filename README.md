@@ -38,17 +38,18 @@ Tray menu (macOS / Windows / Linux)
 | **Native OS notifications** | Dispatches to Windows Action Center, macOS Notification Center, and Linux FreeDesktop/D-Bus |
 | **System tray icon** | Flat indigo calendar icon; turns orange-badged when a notification fires |
 | **Conflict detection** | Overlapping meetings are prefixed with `[!]` in the tray menu |
-| **Snooze** | Suppress a reminder for 5, 10, or 30 minutes without dismissing it permanently |
+| **Snooze** | "Remind me in 5 / 10 / 30 min" from the tray re-announces the meeting when the time is up |
 | **Multiple calendar feeds** | Unlimited iCal/WebCal URLs; each has its own name and reminder schedule |
 | **Configurable reminders** | Per-calendar list of minutes-before (e.g. `15,5,0`) |
 | **Conference URL extraction** | Finds Teams, Zoom, Meet, Webex links from location, URL, or description fields |
 | **Daily agenda** | Optional morning digest of the day's meetings at a configurable time |
-| **Webhooks** | POST notifications to Slack, Discord, or any JSON endpoint |
+| **Webhooks** | POST notifications to Slack, Discord, ntfy, or any JSON endpoint |
 | **Skip free / all-day** | Filter out events marked as Free or all-day |
 | **Auto-update check** | Polls GitHub Releases every 24 h; shows a tray banner when a new version is available |
 | **Start at login** | Registers with the OS autostart mechanism on each platform |
-| **Single-instance lock** | A second launch opens the running instance's Settings window |
+| **Single-instance lock** | A second launch exits instead of sending every reminder twice |
 | **Smart polling** | Next fetch is scheduled relative to the nearest upcoming meeting |
+| **Pause alerts** | Tray toggle that silences desktop and webhook alerts until resumed |
 
 ---
 
@@ -84,13 +85,15 @@ go build -o ymm ./cmd/ymm
 
 ## Configuration
 
-Settings are stored in a `.env` file. The app auto-detects it at the following locations (first found wins):
+Settings are stored in a `.env` file. The app looks next to the executable, then in the current directory, then in the per-user settings directory:
 
 | OS | Path |
 |---|---|
-| macOS | `~/.config/ymm/.env` |
-| Linux | `$XDG_CONFIG_HOME/ymm/.env` or `~/.config/ymm/.env` |
-| Windows | `%APPDATA%\ymm\.env` |
+| macOS | `~/Library/Application Support/youre-missing-a-meeting/.env` |
+| Linux | `$XDG_CONFIG_HOME/youre-missing-a-meeting/.env` or `~/.config/youre-missing-a-meeting/.env` |
+| Windows | `%APPDATA%\youre-missing-a-meeting\.env` |
+
+The same directory holds `state.json` (reminders already sent), `snooze.json`, and `ymm.log`. The Windows build has no console window, so `ymm.log` is the place to look when something misbehaves.
 
 You can also pass `--env /path/to/.env` to load a specific file, or use the **Settings** window in the tray menu.
 
@@ -119,10 +122,20 @@ OUTLOOK_ALERTS_DAILY_AGENDA_TIME=08:00
 # Launch ymm at login
 OUTLOOK_ALERTS_START_AT_LOGIN=true
 
-# Optional webhook (Slack / Discord / JSON)
+# Optional webhook: json (default), slack, discord, or ntfy
 OUTLOOK_ALERTS_WEBHOOK_URL=https://hooks.slack.com/services/...
 OUTLOOK_ALERTS_WEBHOOK_FORMAT=slack
+
+# Zone used to display times and to place all-day / floating events.
+# Leave unset to use the system zone.
+OUTLOOK_ALERTS_TIMEZONE=America/New_York
+
+# How long after its scheduled time a missed reminder is still delivered
+# (e.g. after the laptop wakes from sleep). Default 10.
+OUTLOOK_ALERTS_LATE_WINDOW_MINUTES=10
 ```
+
+For ntfy, use the topic URL (`https://ntfy.sh/my-topic`) as the webhook URL.
 
 Additional calendar feeds use a numbered suffix: `OUTLOOK_ALERTS_CALENDAR_2_URL`, `OUTLOOK_ALERTS_CALENDAR_2_NAME`, etc. (up to 20).
 
@@ -143,11 +156,11 @@ desktop/
 │   ├── updater/       # GitHub Releases version check
 │   ├── webhook/       # HTTP POST formatting (JSON, Slack, Discord)
 │   ├── assets/        # Embedded PNG tray icons
-│   └── singleinstance/# File-lock single-instance guard
+│   └── singleinstance/# Single-instance guard (named mutex on Windows, flock elsewhere)
 └── cmd/gen-icons/     # Programmatic icon generator (run once; output committed)
 ```
 
-The engine and UI are fully decoupled. The engine communicates through a `NotifyFunc` callback; the tray and settings window hold no direct engine state.
+The engine knows nothing about the UI: it reports through a `NotifyFunc` callback. One engine lives for the whole process and is restarted in place when settings change. The tray reads meetings and status from it and calls back into it for pause and snooze.
 
 ---
 

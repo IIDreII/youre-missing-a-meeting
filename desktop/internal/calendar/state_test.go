@@ -113,21 +113,12 @@ func TestLoadState_CorruptFile(t *testing.T) {
 
 // save() should return an error when the target directory is not writable.
 func TestState_Save_ReadOnlyDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix permission bits are not supported on Windows")
-	}
-	if os.Getuid() == 0 {
-		t.Skip("root ignores chmod restrictions")
-	}
+	skip_without_unix_permissions(t)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Errorf("restore directory permissions: %v", err)
-		}
-	})
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	s := &State{
 		path:    dir + "/state.json",
@@ -140,22 +131,13 @@ func TestState_Save_ReadOnlyDir(t *testing.T) {
 
 // LoadState returns an error when the file exists but is not readable.
 func TestLoadState_UnreadableFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix permission bits are not supported on Windows")
-	}
-	if os.Getuid() == 0 {
-		t.Skip("root ignores chmod restrictions")
-	}
+	skip_without_unix_permissions(t)
 	dir := t.TempDir()
 	path := dir + "/state.json"
 	if err := os.WriteFile(path, []byte("{}"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := os.Chmod(path, 0o600); err != nil {
-			t.Errorf("restore state file permissions: %v", err)
-		}
-	})
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 
 	_, err := LoadState(dir)
 	if err == nil {
@@ -189,6 +171,19 @@ func TestLoadState_PrunesOnLoad(t *testing.T) {
 	}
 }
 
+// skip_without_unix_permissions skips tests that rely on chmod to make a path
+// unreadable or unwritable: Windows only honours the read-only bit on files,
+// and root bypasses permission checks altogether.
+func skip_without_unix_permissions(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+}
+
 // TestState_SaveError_UnwritablePath verifies that save() surfaces an error
 // when the path is under a file (not a directory), making MkdirAll fail.
 func TestState_SaveError_UnwritablePath(t *testing.T) {
@@ -214,12 +209,7 @@ func TestState_SaveError_UnwritablePath(t *testing.T) {
 // TestState_SaveError_WriteFileFails verifies that save() surfaces an error
 // when the tmp file cannot be written (path under a read-only directory).
 func TestState_SaveError_WriteFileFails(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix permission bits are not supported on Windows")
-	}
-	if os.Getuid() == 0 {
-		t.Skip("running as root: permission checks are bypassed, test not meaningful")
-	}
+	skip_without_unix_permissions(t)
 
 	dir := t.TempDir()
 	state_dir := filepath.Join(dir, "state")

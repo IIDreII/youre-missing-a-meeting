@@ -24,7 +24,7 @@ func TestDispatch_MeetingStartingNow(t *testing.T) {
 	e := New(settings, s, notify_fn, "")
 
 	r := calendar.Reminder{
-		Meeting:       calendar.Meeting{UID: "uid-now", Summary: "Stand-up"},
+		Meeting:       calendar.Meeting{UID: "uid-now", Summary: "Stand-up", Start: time.Now()},
 		MinutesBefore: 0,
 	}
 	e.dispatch(context.Background(), r)
@@ -110,14 +110,14 @@ func TestDispatch_ActiveSnooze_SkipsNotification(t *testing.T) {
 	settings.DesktopNotifications = true
 	e := New(settings, s, notify_fn, "")
 
-	e.snoozeMu.Lock()
-	e.snoozed["uid-snoozed"] = time.Now().Add(10 * time.Minute)
-	e.snoozeMu.Unlock()
-
 	r := calendar.Reminder{
-		Meeting:       calendar.Meeting{UID: "uid-snoozed", Summary: "Snoozed Meeting"},
+		Meeting:       calendar.Meeting{UID: "uid-snoozed", Summary: "Snoozed Meeting", Start: time.Now().Add(5 * time.Minute)},
 		MinutesBefore: 5,
 	}
+	e.snoozeMu.Lock()
+	e.snoozed[r.Meeting.Key()] = time.Now().Add(10 * time.Minute)
+	e.snoozeMu.Unlock()
+
 	e.dispatch(context.Background(), r)
 
 	if notified {
