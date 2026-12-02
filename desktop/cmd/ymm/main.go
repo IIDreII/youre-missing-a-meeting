@@ -84,13 +84,19 @@ func main() {
 	var tray_mgr *tray.Manager
 
 	notify_fn := func(title, body string) {
+		if tray_mgr != nil {
+			tray_mgr.SetAlerted()
+		}
+		// A panic here would kill the engine goroutine and with it the app.
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("desktop notification failed: %v", r)
+			}
+		}()
 		a.SendNotification(&fyne.Notification{
 			Title:   title,
 			Content: body,
 		})
-		if tray_mgr != nil {
-			tray_mgr.SetAlerted()
-		}
 	}
 
 	snooze_file := filepath.Join(state_dir, "snooze.json")

@@ -546,7 +546,9 @@ func build_general_tab(a fyne.App, win fyne.Window, s *state) *fyne.Container {
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
-					dialog.ShowError(fmt.Errorf("notification failed: %v", r), win)
+					fyne.Do(func() {
+						dialog.ShowError(fmt.Errorf("notification failed: %v", r), win)
+					})
 				}
 			}()
 			a.SendNotification(&fyne.Notification{
