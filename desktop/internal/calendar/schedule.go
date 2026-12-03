@@ -184,11 +184,6 @@ func NextCheckTime(meetings []Meeting, now time.Time, settings config.Settings) 
 	return next
 }
 
-// is_remindable applies the per-calendar filters.
-func is_remindable(m Meeting, cal config.CalendarConfig) bool {
-	return IsRemindable(m, cal)
-}
-
 // IsRemindable applies the per-calendar filters: skip free, skip all-day and
 // only accepted, judged by MyEmail's answer. A declined meeting is never
 // reminded. An invitation not yet
