@@ -15,6 +15,7 @@ import (
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/theme"
 	w "github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/widgets"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/updater"
 )
 
 // OnSaveFunc applies new settings. A non-nil error means nothing was saved;
@@ -25,8 +26,17 @@ type OnSaveFunc func(config.Settings) error
 type Extras struct {
 	// IsMuted reports whether a calendar (by feed URL) is muted from the tray.
 	IsMuted func(url string) bool
-	// Version is shown at the bottom of the General pane.
+	// Version is shown on the About pane.
 	Version string
+	// Updates drives the About pane's update controls; nil shows a link to
+	// the releases page instead.
+	Updates UpdateController
+	// Navigator, when set, is connected to the window so the app can switch
+	// panes (for example to About from the tray).
+	Navigator *Navigator
+	// OnClosed runs after the window closes and its pending changes are
+	// saved. Use it instead of SetOnClosed, which would skip that save.
+	OnClosed func()
 }
 
 const (
@@ -43,6 +53,7 @@ const (
 	pane_alerts    = "alerts"
 	pane_general   = "general"
 	pane_webhooks  = "webhooks"
+	pane_about     = "about"
 )
 
 // state holds the settings being edited. It is only touched on the Fyne
@@ -66,6 +77,11 @@ type state struct {
 	// cal_hooks and hook_hooks refresh a row header after an edit.
 	cal_hooks  map[int]func()
 	hook_hooks map[int]func()
+
+	// update_host holds the About pane's Updates group, redrawn on its own
+	// as the updater reports progress.
+	update_host  *fyne.Container
+	license_open bool
 }
 
 // Show opens the settings window.
@@ -95,13 +111,33 @@ func ShowWithExtras(a fyne.App, cfg config.Settings, on_save OnSaveFunc, extras 
 	}
 	indicator := w.NewSavedIndicator()
 	s.saver = new_saver(on_save, indicator, s.snapshot)
-	win.SetOnClosed(s.saver.flush)
+	stop_updates := func() {}
+	if extras.Updates != nil {
+		on_ui := run_on_ui
+		stop_updates = extras.Updates.Subscribe(func(updater.Snapshot) {
+			on_ui(s.refresh_updates)
+		})
+	}
+	if extras.Navigator != nil {
+		extras.Navigator.show = s.show_pane
+	}
+	win.SetOnClosed(func() {
+		s.saver.flush()
+		stop_updates()
+		if extras.Navigator != nil {
+			extras.Navigator.show = nil
+		}
+		if extras.OnClosed != nil {
+			extras.OnClosed()
+		}
+	})
 
 	s.builders = map[string]func() fyne.CanvasObject{
 		pane_calendars: s.build_calendars_pane,
 		pane_alerts:    s.build_alerts_pane,
 		pane_general:   s.build_general_pane,
 		pane_webhooks:  s.build_webhooks_pane,
+		pane_about:     s.build_about_pane,
 	}
 	s.pane_host = w.Relayout()
 	win.SetContent(container.NewBorder(nil, nil, s.build_sidebar(indicator), nil, s.pane_host))
@@ -149,7 +185,11 @@ func (s *state) build_sidebar(indicator *w.SavedIndicator) fyne.CanvasObject {
 		w.Inset(adv, 12, 10, 4, 10),
 		item(pane_webhooks, "Webhooks", theme.IconWebhook),
 	)
-	body := container.NewBorder(w.Inset(top, 12, 8, 0, 8), w.Inset(indicator, 0, 0, 8, 0), nil, nil)
+	bottom := w.NewVStack(6,
+		w.Inset(item(pane_about, "About", theme.IconInfo), 0, 8, 0, 8),
+		w.Inset(indicator, 0, 0, 8, 0),
+	)
+	body := container.NewBorder(w.Inset(top, 12, 8, 0, 8), bottom, nil, nil)
 	panel := w.NewPanel(body, theme.ColorSurface2, 0, 0, 0)
 	edge := &edge_line{}
 	edge.ExtendBaseWidget(edge)

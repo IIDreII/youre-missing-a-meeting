@@ -56,9 +56,12 @@ type Options struct {
 	RunOnUI func(f func())
 	// UpdateVersion returns a newer release tag, or "" when up to date.
 	UpdateVersion func() string
-	OnUpdate      func()
-	Prefs         fyne.Preferences // may be nil
-	Now           func() time.Time // nil means time.Now
+	// UpdateReady reports whether that release is downloaded and waiting
+	// to be installed; nil means it is not.
+	UpdateReady func() bool
+	OnUpdate    func()
+	Prefs       fyne.Preferences // may be nil
+	Now         func() time.Time // nil means time.Now
 	// OnLayout is called after the content changes height, so the window
 	// can be resized to Height.
 	OnLayout func()
@@ -404,7 +407,11 @@ func (p *Popover) build_status() fyne.CanvasObject {
 	}
 	if p.opts.UpdateVersion != nil {
 		if v := p.opts.UpdateVersion(); v != "" {
-			items = append(items, w.NewButton("Update available: "+v, w.ButtonLink, func() {
+			label := "Update available: " + v
+			if p.opts.UpdateReady != nil && p.opts.UpdateReady() {
+				label = "Update ready to install: " + v
+			}
+			items = append(items, w.NewButton(label, w.ButtonLink, func() {
 				if p.opts.OnUpdate != nil {
 					p.opts.OnUpdate()
 				}

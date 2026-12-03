@@ -126,3 +126,24 @@ func TestIsNewer_ComparesVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestLatestRelease(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v2.0.0",
+			"html_url": "https://example.com/v2.0.0",
+			"assets":   []map[string]any{{"name": "a", "browser_download_url": "https://example.com/a", "size": 3}},
+		})
+	}))
+	defer srv.Close()
+	old := releasesAPI
+	releasesAPI = srv.URL
+	defer func() { releasesAPI = old }()
+	rel, err := LatestRelease(t.Context())
+	if err != nil || rel.Tag != "v2.0.0" || rel.URL == "" || len(rel.Assets) != 1 || rel.Assets[0].Size != 3 {
+		t.Errorf("LatestRelease = %+v, %v", rel, err)
+	}
+	if minimum(2, 1) != 1 || minimum(1, 2) != 1 {
+		t.Error("minimum")
+	}
+}
