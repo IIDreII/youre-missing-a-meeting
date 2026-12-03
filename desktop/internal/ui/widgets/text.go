@@ -87,6 +87,9 @@ func NewLeadParagraph(text string) fyne.CanvasObject {
 
 // SetToken changes the color and redraws.
 func (t *Text) SetToken(token fyne.ThemeColorName) {
+	if t.Token == token {
+		return
+	}
 	t.Token = token
 	t.Refresh()
 }

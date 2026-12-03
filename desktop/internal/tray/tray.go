@@ -65,6 +65,11 @@ type Manager struct {
 	update_version string     // non-empty when a newer release is available
 	update_ready   bool       // the newer release is downloaded
 
+	// menu_paused is the pause state the native menu was built for; the menu
+	// is only rebuilt when it changes. Touched only on the Fyne goroutine.
+	menu_built  bool
+	menu_paused bool
+
 	// Popover state; touched only on the Fyne goroutine.
 	pop         *popover.Popover
 	pop_win     fyne.Window
@@ -323,6 +328,13 @@ func (m *Manager) rebuild() {
 
 	m.set_icon(tray_icon(is_paused, is_alerted))
 
+	// Rebuilding the native menu replaces every OS menu item, so it is only
+	// done when the one item that can change (Pause or Resume) changes.
+	if m.menu_built && m.menu_paused == is_paused {
+		return
+	}
+	m.menu_built = true
+	m.menu_paused = is_paused
 	items := []*fyne.MenuItem{
 		fyne.NewMenuItem("Open", m.show_popover),
 		fyne.NewMenuItem("Settings…", m.open_settings),

@@ -25,6 +25,20 @@ const (
 	ShowAsWorkingElsewhere
 )
 
+// Response is the calendar owner's answer to an invitation: the PARTSTAT of
+// their ATTENDEE line.
+type Response int
+
+const (
+	// ResponseUnknown means the feed does not say: no attendee lines, or the
+	// owner could not be identified.
+	ResponseUnknown Response = iota
+	ResponseAccepted
+	ResponseTentative
+	ResponseNeedsAction
+	ResponseDeclined
+)
+
 // Meeting is one (possibly expanded) occurrence of a calendar event.
 type Meeting struct {
 	UID         string
@@ -39,6 +53,8 @@ type Meeting struct {
 	IsAllDay    bool
 	CalendarIdx int // 0-indexed calendar this was fetched from
 	Sequence    int // SEQUENCE value; higher wins on duplicates
+	// Response is the owner's answer to the invitation, when the feed says.
+	Response Response
 	// IsFreeBusy marks an anonymous block from a free/busy-only feed. Its
 	// Summary is a generated display name, not the feed's placeholder.
 	IsFreeBusy bool
@@ -59,6 +75,20 @@ func (m Meeting) MatchID() string {
 		return m.UID
 	}
 	return m.UID + "|" + m.occurrence
+}
+
+// IsAccepted reports whether the owner has accepted the meeting. A feed that
+// names no response counts as accepted unless Outlook marks the meeting
+// tentative, which is how it publishes an invitation not yet accepted.
+func (m Meeting) IsAccepted() bool {
+	switch m.Response {
+	case ResponseAccepted:
+		return true
+	case ResponseUnknown:
+		return m.ShowAs != ShowAsTentative
+	default:
+		return false
+	}
 }
 
 // Key identifies one occurrence of a meeting. Every occurrence of a recurring

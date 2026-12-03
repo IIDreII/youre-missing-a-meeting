@@ -159,9 +159,24 @@ func NextCheckTime(meetings []Meeting, now time.Time, settings config.Settings) 
 	return next
 }
 
-// is_remindable applies the per-calendar skip-free and skip-all-day filters.
+// is_remindable applies the per-calendar filters.
 func is_remindable(m Meeting, cal config.CalendarConfig) bool {
-	if cal.SkipFree && m.ShowAs == ShowAsFree {
+	return IsRemindable(m, cal)
+}
+
+// IsRemindable applies the per-calendar filters: skip free, skip all-day and
+// only accepted. A declined meeting is never reminded. An invitation not yet
+// answered is kept even when it is marked free, unless only accepted
+// meetings are wanted.
+func IsRemindable(m Meeting, cal config.CalendarConfig) bool {
+	if m.Response == ResponseDeclined {
+		return false
+	}
+	if cal.OnlyAccepted && !m.IsAccepted() {
+		return false
+	}
+	pending := m.Response == ResponseNeedsAction || m.Response == ResponseTentative
+	if cal.SkipFree && m.ShowAs == ShowAsFree && !pending {
 		return false
 	}
 	return !cal.SkipAllDay || !m.IsAllDay

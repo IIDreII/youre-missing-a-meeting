@@ -21,6 +21,7 @@ type fake_desktop struct {
 	fyne.App
 	mu    sync.Mutex
 	menu  *fyne.Menu
+	menus int
 	icon  fyne.Resource
 	icons int
 }
@@ -28,6 +29,7 @@ type fake_desktop struct {
 func (f *fake_desktop) SetSystemTrayMenu(m *fyne.Menu) {
 	f.mu.Lock()
 	f.menu = m
+	f.menus++
 	f.mu.Unlock()
 }
 
@@ -252,4 +254,20 @@ func TestOpenURL_RejectsOtherSchemes(t *testing.T) {
 	open_url(a, "file:///etc/passwd")
 	open_url(a, "://bad")
 	open_url(a, "https://example.com")
+}
+
+func TestManager_MenuRebuiltOnlyWhenPauseChanges(t *testing.T) {
+	f := new_fake(t)
+	m := New(f, idle_engine(t), Options{})
+	built := f.menus
+	m.rebuild()
+	m.rebuild()
+	if f.menus != built {
+		t.Errorf("menu rebuilt %d times with nothing changed", f.menus-built)
+	}
+	m.eng.PauseUntil(time.Now().Add(time.Hour))
+	m.rebuild()
+	if f.menus != built+1 || !strings.Contains(strings.Join(f.labels(), "|"), "Resume alerts") {
+		t.Errorf("pausing should rebuild the menu once, got %d and %v", f.menus-built, f.labels())
+	}
 }

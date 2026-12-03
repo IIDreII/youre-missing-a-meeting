@@ -32,11 +32,11 @@ type fake_source struct {
 }
 
 func (f *fake_source) UpcomingMeetings() []calendar.Meeting { return f.meetings }
-func (f *fake_source) Status() (engine.Status, error)      { return f.status, f.status_err }
-func (f *fake_source) PausedUntil() time.Time              { return f.until }
-func (f *fake_source) PauseUntil(t time.Time)              { f.until = t }
-func (f *fake_source) Resume()                             { f.until = time.Time{} }
-func (f *fake_source) CalendarMuted(i int) bool            { return f.muted[i] }
+func (f *fake_source) Status() (engine.Status, error)       { return f.status, f.status_err }
+func (f *fake_source) PausedUntil() time.Time               { return f.until }
+func (f *fake_source) PauseUntil(t time.Time)               { f.until = t }
+func (f *fake_source) Resume()                              { f.until = time.Time{} }
+func (f *fake_source) CalendarMuted(i int) bool             { return f.muted[i] }
 func (f *fake_source) Snooze(key string, d time.Duration) {
 	if f.snoozed == nil {
 		f.snoozed = map[string]time.Duration{}
