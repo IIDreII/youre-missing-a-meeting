@@ -206,7 +206,11 @@ func (b *IconButton) Tapped(*fyne.PointEvent) {
 }
 
 // SetBusy dims or restores the icon.
+// The popover calls it every second, so an unchanged value is not redrawn.
 func (b *IconButton) SetBusy(busy bool) {
+	if b.Busy == busy {
+		return
+	}
 	b.Busy = busy
 	b.Refresh()
 }

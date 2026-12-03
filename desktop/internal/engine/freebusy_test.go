@@ -23,7 +23,7 @@ func TestFetchOne_AppliesFreeBusy(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	meetings, err := fetch_one(context.Background(), config.CalendarConfig{URL: srv.URL, Name: "Work"}, nil, 0)
+	meetings, err := (&Engine{}).fetch_one(context.Background(), config.CalendarConfig{URL: srv.URL, Name: "Work"}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -137,6 +137,19 @@ func main() {
 
 	exec_path, exec_err := os.Executable()
 
+	restart := &coalescer{delay: engine_restart_delay, run: func() {
+		cfg_mu.Lock()
+		latest := cfg
+		cfg_mu.Unlock()
+		eng.Stop()
+		apply_timezone(latest.Timezone)
+		eng.UpdateSettings(latest)
+		eng.Start()
+		if tray_mgr != nil {
+			tray_mgr.Update()
+		}
+	}}
+
 	on_save := func(new_cfg config.Settings) error {
 		// Mute is set from the tray popover, so the settings window may hold
 		// a stale copy: keep the current mute for each feed it still lists.
@@ -153,20 +166,20 @@ func main() {
 			log.Printf("save settings: %v", save_err)
 			return fmt.Errorf("could not write %s: %w", env_path, save_err)
 		}
-		if exec_err == nil {
+		cfg_mu.Lock()
+		old_cfg := cfg
+		cfg = new_cfg
+		cfg_mu.Unlock()
+		if exec_err == nil && new_cfg.StartAtLogin != old_cfg.StartAtLogin {
 			if as_err := autostart.Set(new_cfg.StartAtLogin, exec_path); as_err != nil {
 				log.Printf("autostart: %v", as_err)
 			}
 		}
-		cfg_mu.Lock()
-		cfg = new_cfg
-		cfg_mu.Unlock()
-		eng.Stop()
-		apply_timezone(new_cfg.Timezone)
-		eng.UpdateSettings(new_cfg)
-		eng.Start()
-		if tray_mgr != nil {
-			tray_mgr.Update()
+		// Only restart the engine for settings it uses, and only once edits
+		// settle: a restart refetches every feed, and autosave fires on each
+		// pause in typing.
+		if engine_settings_changed(old_cfg, new_cfg) {
+			restart.trigger()
 		}
 		return nil
 	}

@@ -123,6 +123,11 @@ OUTLOOK_ALERTS_SKIP_FREE=true
 # Skip all-day events
 OUTLOOK_ALERTS_SKIP_ALL_DAY=true
 
+# Remind only for meetings you have accepted. Off by default: invitations you
+# have not answered are reminded too; declined meetings never are.
+# Numbered calendars use OUTLOOK_ALERTS_CALENDAR_N_ONLY_ACCEPTED.
+OUTLOOK_ALERTS_CALENDAR_ONLY_ACCEPTED=false
+
 # Mute this calendar: its meetings still show in the tray, but it sends no
 # desktop or webhook alerts. Numbered calendars use OUTLOOK_ALERTS_CALENDAR_N_MUTED.
 OUTLOOK_ALERTS_CALENDAR_MUTED=false

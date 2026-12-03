@@ -17,6 +17,9 @@ type CalendarConfig struct {
 	ReminderMinutes []int // e.g. [15, 5, 1]; fires this many minutes before start
 	SkipFree        bool  // skip TRANSP:TRANSPARENT events
 	SkipAllDay      bool  // skip all-day events
+	// OnlyAccepted reminds only for meetings the owner has accepted. Off by
+	// default: invitations not yet answered are reminded too.
+	OnlyAccepted bool
 	// Muted calendars send no desktop or webhook alerts; their meetings
 	// still show in the tray.
 	Muted bool

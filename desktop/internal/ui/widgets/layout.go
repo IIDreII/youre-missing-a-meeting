@@ -32,7 +32,12 @@ func NewPanel(content fyne.CanvasObject, fill fyne.ThemeColorName, radius, pad_x
 }
 
 // SetFill changes the fill token and redraws.
+// An unchanged fill is not redrawn: a Panel refresh repaints its whole
+// content, and the popover sets the hero's fill every second.
 func (p *Panel) SetFill(fill fyne.ThemeColorName) {
+	if p.Fill == fill {
+		return
+	}
 	p.Fill = fill
 	p.Refresh()
 }
@@ -553,6 +558,9 @@ func NewSidebarItem(label string, icon theme.IconName, tapped func()) *SidebarIt
 
 // SetCurrent marks this item as the shown pane.
 func (s *SidebarItem) SetCurrent(v bool) {
+	if s.Current == v {
+		return
+	}
 	s.Current = v
 	s.Refresh()
 }
@@ -631,7 +639,12 @@ func NewSavedIndicator() *SavedIndicator {
 }
 
 // SetState changes what is shown. reason is used only for SaveFailed.
+// Every keystroke in the settings window sets Saving, so an unchanged state is
+// not redrawn.
 func (s *SavedIndicator) SetState(state SaveState, reason string) {
+	if s.State == state && s.Reason == reason {
+		return
+	}
 	s.State = state
 	s.Reason = reason
 	s.Refresh()
