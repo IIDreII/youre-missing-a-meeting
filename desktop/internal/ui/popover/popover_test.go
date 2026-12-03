@@ -32,11 +32,11 @@ type fake_source struct {
 }
 
 func (f *fake_source) UpcomingMeetings() []calendar.Meeting { return f.meetings }
-func (f *fake_source) Status() (engine.Status, error)      { return f.status, f.status_err }
-func (f *fake_source) PausedUntil() time.Time              { return f.until }
-func (f *fake_source) PauseUntil(t time.Time)              { f.until = t }
-func (f *fake_source) Resume()                             { f.until = time.Time{} }
-func (f *fake_source) CalendarMuted(i int) bool            { return f.muted[i] }
+func (f *fake_source) Status() (engine.Status, error)       { return f.status, f.status_err }
+func (f *fake_source) PausedUntil() time.Time               { return f.until }
+func (f *fake_source) PauseUntil(t time.Time)               { f.until = t }
+func (f *fake_source) Resume()                              { f.until = time.Time{} }
+func (f *fake_source) CalendarMuted(i int) bool             { return f.muted[i] }
 func (f *fake_source) Snooze(key string, d time.Duration) {
 	if f.snoozed == nil {
 		f.snoozed = map[string]time.Duration{}
@@ -343,6 +343,12 @@ func TestPopover_StatusAndUpdate(t *testing.T) {
 	h.button("Update available: v9.9.9").Tapped(nil)
 	if h.extras.update != 1 {
 		t.Error("update link")
+	}
+	h.p.opts.UpdateReady = func() bool { return true }
+	h.p.Update()
+	h.button("Update ready to install: v9.9.9").Tapped(nil)
+	if h.extras.update != 2 {
+		t.Error("ready link")
 	}
 	settings := find[*w.IconButton](h)[1]
 	settings.Tapped(nil)

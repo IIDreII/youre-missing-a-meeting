@@ -91,9 +91,24 @@ func new_password(text, placeholder string, changed func(string)) *widget.Entry 
 	return e
 }
 
-// switch_row is "Label ............ [switch]" inside an edit area.
+// switch_row is "Label ............ [switch]" inside an edit area. The label
+// ends in an ellipsis rather than running under the switch.
 func switch_row(label string, on bool, changed func(bool)) fyne.CanvasObject {
-	return w.NewHStack(10, w.Grow(w.NewText(label)), w.NewSwitch(on, changed))
+	return captioned_switch_row(label, "", on, changed)
+}
+
+// captioned_switch_row is a switch_row with a caption line under the label,
+// like the popover's "Pause alerts" row. An empty caption leaves it out.
+func captioned_switch_row(label, caption string, on bool, changed func(bool)) fyne.CanvasObject {
+	title := w.NewText(label)
+	title.Ellipsis = true
+	var text fyne.CanvasObject = title
+	if caption != "" {
+		sub := w.NewStyledText(caption, theme.TextCaption, theme.ColorFg3)
+		sub.Ellipsis = true
+		text = w.NewVStack(0, title, sub)
+	}
+	return w.NewHStack(10, w.Grow(text), w.NewSwitch(on, changed))
 }
 
 func pane_header(title string, action fyne.CanvasObject) fyne.CanvasObject {

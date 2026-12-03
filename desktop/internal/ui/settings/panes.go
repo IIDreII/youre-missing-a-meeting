@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +16,6 @@ import (
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/theme"
 	w "github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/widgets"
 )
-
-const releases_url = "https://github.com/dirtybirthdaycake/youre-missing-a-meeting/releases/latest"
 
 // system_zone_label is the first time zone option; it maps to "".
 const system_zone_label = "System default"
@@ -177,25 +174,11 @@ func (s *state) build_general_pane() fyne.CanvasObject {
 		w.NewButton("Import", w.ButtonSecondary, s.import_settings),
 		w.NewButton("Export", w.ButtonSecondary, s.export_settings))
 
-	version := s.extras.Version
-	if version == "" {
-		version = "dev"
-	}
-	about := w.NewHStack(4,
-		w.NewStyledText("Version "+version+" ·", theme.TextCaption, theme.ColorFg3),
-		w.NewButton("Check for updates", w.ButtonLink, func() {
-			if u, err := url.Parse(releases_url); err == nil {
-				_ = s.app.OpenURL(u)
-			}
-		}),
-	)
-
 	return w.NewVStack(14,
 		pane_header("General", nil),
 		w.NewListGroup(login, zone, interval),
 		tz_error, interval_error,
 		w.NewListGroup(file),
-		about,
 	)
 }
 

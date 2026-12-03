@@ -180,9 +180,10 @@ func TestCalendarEditor_EditsFields(t *testing.T) {
 
 	switch_after(root, "Skip meetings marked Free").Tapped(nil)
 	switch_after(root, "Skip all-day events").Tapped(nil)
-	switch_after(root, "Alert me when meetings are added, moved or cancelled").Tapped(nil)
+	switch_after(root, "Remind me about invitations I haven't accepted").Tapped(nil)
+	switch_after(root, change_alerts_label).Tapped(nil)
 	c := s.cfg.Calendars[0]
-	if !c.SkipFree || !c.SkipAllDay || !c.NoChangeAlerts {
+	if !c.SkipFree || !c.SkipAllDay || !c.OnlyAccepted || !c.NoChangeAlerts {
 		t.Errorf("switches not applied: %+v", c)
 	}
 
@@ -446,10 +447,9 @@ func entry_suffix(root fyne.CanvasObject, suffix string) *widget.Entry {
 func TestGeneralPane(t *testing.T) {
 	sync_seams(t)
 	s := new_test_state(t, sample_settings(), func(config.Settings) error { return nil })
-	s.extras.Version = "1.2.3"
 	root := shown(t, s, pane_general)
-	if !strings.Contains(texts(root), "Version 1.2.3 ·|") {
-		t.Errorf("version row: %s", texts(root))
+	if strings.Contains(texts(root), "Version") {
+		t.Errorf("version moved to About: %s", texts(root))
 	}
 
 	switch_after(root, "Start at login").Tapped(nil)
@@ -481,17 +481,11 @@ func TestGeneralPane(t *testing.T) {
 		t.Error("interval")
 	}
 	interval.SetText("")
-	button(root, "Check for updates").Tapped(nil)
 
 	s.cfg.Timezone = "Asia/Tokyo"
 	root = shown(t, s, pane_general)
 	if of_type[*widget.SelectEntry](root)[0].Text != "Asia/Tokyo" {
 		t.Error("saved zone shown")
-	}
-	s.extras.Version = ""
-	root = shown(t, s, pane_general)
-	if !strings.Contains(texts(root), "Version dev ·|") {
-		t.Error("dev version")
 	}
 	button(root, "Import").Tapped(nil)
 	button(root, "Export").Tapped(nil)
@@ -630,7 +624,7 @@ func TestShowWithExtras_SidebarAndClose(t *testing.T) {
 		return nil
 	}, Extras{})
 	items := of_type[*w.SidebarItem](win.Content())
-	if len(items) != 4 {
+	if len(items) != 5 || items[4].Label != "About" {
 		t.Fatalf("sidebar items = %d", len(items))
 	}
 	for _, it := range items {

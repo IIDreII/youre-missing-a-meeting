@@ -17,6 +17,14 @@ import (
 	w "github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/widgets"
 )
 
+// change_alerts_label and change_alerts_caption name the per-calendar change
+// alerts switch, matching "Change alerts" in the Alerts pane. They are kept
+// short enough to fit left of the switch at the default window width.
+const (
+	change_alerts_label   = "Change alerts"
+	change_alerts_caption = "Added, moved or cancelled meetings"
+)
+
 // preset_reminders are the reminder chips every calendar shows.
 var preset_reminders = []int{0, 1, 5, 10, 15, 30}
 
@@ -129,8 +137,12 @@ func (s *state) calendar_editor(i int) fyne.CanvasObject {
 		cal.SkipAllDay = v
 		s.changed()
 	})
-	skip_declined := s.skip_declined_section(i)
-	change_alerts := switch_row("Alert me when meetings are added, moved or cancelled", !cal.NoChangeAlerts, func(v bool) {
+	unaccepted := switch_row("Remind me about invitations I haven't accepted", !cal.OnlyAccepted, func(v bool) {
+		cal.OnlyAccepted = !v
+		s.changed()
+	})
+	my_email := s.my_email_field(i)
+	change_alerts := captioned_switch_row(change_alerts_label, change_alerts_caption, !cal.NoChangeAlerts, func(v bool) {
 		cal.NoChangeAlerts = !v
 		s.changed()
 	})
@@ -159,26 +171,22 @@ func (s *state) calendar_editor(i int) fyne.CanvasObject {
 
 	return w.Inset(w.NewVStack(12,
 		url_field.box, name_field.box, reminders.box,
-		skip_free, skip_all_day, skip_declined, change_alerts, free_busy, signin.box, footer,
+		skip_free, skip_all_day, unaccepted, my_email, change_alerts, free_busy, signin.box, footer,
 	), 4, 12, 14, 12)
 }
 
-// skip_declined_section is the "Skip meetings I declined" switch and the
-// address whose answers count. Left blank, the feed's own address is used,
-// which Google's primary calendar feeds carry.
-func (s *state) skip_declined_section(i int) fyne.CanvasObject {
+// my_email_field is the address whose answers to invitations count. Left
+// blank, the feed's own address is used, which Google's primary calendar
+// feeds carry.
+func (s *state) my_email_field(i int) fyne.CanvasObject {
 	cal := &s.cfg.Calendars[i]
-	toggle := switch_row("Skip meetings I declined", cal.SkipDeclined, func(v bool) {
-		cal.SkipDeclined = v
-		s.changed()
-	})
 	email := new_entry(cal.MyEmail, "you@example.com", false, func(v string) {
 		cal.MyEmail = strings.TrimSpace(v)
 		s.changed()
 	})
 	hint := w.NewStyledText("Whose replies count. Blank uses the address the feed is named after", theme.TextCaption, theme.ColorFg3)
 	hint.Ellipsis = true
-	return w.NewVStack(12, toggle, new_field("My email", w.NewVStack(5, email, hint)).box)
+	return new_field("My email", w.NewVStack(5, email, hint)).box
 }
 
 // reminder_chips shows the preset minutes plus any custom ones, and a chip

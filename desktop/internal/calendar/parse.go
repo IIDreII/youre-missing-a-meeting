@@ -32,9 +32,9 @@ type rawEvent struct {
 	original_start time.Time
 	sequence       int
 	description    string
-	// attendance maps each attendee's lowercased address to their PARTSTAT
-	// (ACCEPTED, DECLINED, NEEDS-ACTION, ...).
-	attendance map[string]string
+	response       Response
+	// attendance maps each attendee's lowercased address to their answer.
+	attendance map[string]Response
 }
 
 // Parse converts raw .ics bytes into a list of Meetings.
@@ -45,13 +45,12 @@ func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
 		return nil, fmt.Errorf("parse ics: %w", err)
 	}
 
-	feed_owner := feed_owner_address(cal)
-
 	// Collect VTIMEZONE definitions from the feed.
 	vtimezones := map[string]*time.Location{}
 	// golang-ical doesn't expose VTIMEZONE components directly; we fall back
 	// to the Windows mapping and standard IANA names.
 
+	owner := calendar_owner(cal)
 	var events []rawEvent
 	for _, comp := range cal.Components {
 		ev, ok := comp.(*ics.VEvent)
@@ -63,6 +62,7 @@ func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
 		if err != nil {
 			continue // skip malformed events
 		}
+		re.response = owner_response(ev, owner)
 		events = append(events, re)
 	}
 
@@ -88,11 +88,11 @@ func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
 			IsAllDay:    re.isAllDay,
 			CalendarIdx: calendarIdx,
 			Sequence:    re.sequence,
+			Response:    re.response,
 
 			is_placeholder: is_placeholder_event(re),
 			occurrence:     occurrence_id(re),
 			attendance:     re.attendance,
-			feed_owner:     feed_owner,
 		})
 	}
 	sort.SliceStable(meetings, func(i, j int) bool {
@@ -266,60 +266,32 @@ func parseStatus(ev *ics.VEvent) MeetingStatus {
 
 // parse_attendance reads each ATTENDEE's PARTSTAT. An attendee without one
 // has not answered (RFC 5545 defaults it to NEEDS-ACTION).
-func parse_attendance(ev *ics.VEvent) map[string]string {
-	var out map[string]string
+func parse_attendance(ev *ics.VEvent) map[string]Response {
+	var out map[string]Response
 	for _, p := range ev.Properties {
 		if !strings.EqualFold(p.IANAToken, string(ics.ComponentPropertyAttendee)) {
 			continue
 		}
-		addr := normalize_address(p.Value)
+		addr := mail_address(p.Value)
 		if addr == "" {
 			continue
 		}
-		stat := "NEEDS-ACTION"
-		if vals, ok := p.ICalParameters["PARTSTAT"]; ok && len(vals) > 0 {
-			stat = strings.ToUpper(strings.Trim(vals[0], `"`))
+		response := ResponseNeedsAction
+		if vals := p.ICalParameters["PARTSTAT"]; len(vals) > 0 {
+			response = parse_partstat(strings.Trim(vals[0], `"`))
 		}
 		if out == nil {
-			out = map[string]string{}
+			out = map[string]Response{}
 		}
-		out[addr] = stat
+		out[addr] = response
 	}
 	return out
 }
 
-// normalize_address turns "mailto:Sam@Example.com" into "sam@example.com".
-func normalize_address(v string) string {
-	v = strings.TrimSpace(v)
-	if len(v) >= 7 && strings.EqualFold(v[:7], "mailto:") {
-		v = v[7:]
-	}
-	return strings.ToLower(strings.TrimSpace(v))
-}
-
-// feed_owner_address returns the address in the feed's X-WR-CALNAME when it
-// is one, as Google names a person's primary calendar after their address.
-func feed_owner_address(cal *ics.Calendar) string {
-	for _, p := range cal.CalendarProperties {
-		if !strings.EqualFold(p.IANAToken, "X-WR-CALNAME") {
-			continue
-		}
-		addr := normalize_address(p.Value)
-		if strings.Contains(addr, "@") && !strings.ContainsAny(addr, " \t") {
-			return addr
-		}
-	}
-	return ""
-}
-
+// parseShowAs reads X-MICROSOFT-CDO-BUSYSTATUS, which is more precise than
+// TRANSP and so wins over it: Outlook can publish an invitation not yet
+// accepted as TRANSPARENT and TENTATIVE, and it must not be taken for free.
 func parseShowAs(ev *ics.VEvent) ShowAs {
-	// TRANSP:TRANSPARENT means free.
-	if p := ev.GetProperty(ics.ComponentPropertyTransp); p != nil {
-		if strings.ToUpper(p.Value) == "TRANSPARENT" {
-			return ShowAsFree
-		}
-	}
-	// X-MICROSOFT-CDO-BUSYSTATUS overrides.
 	for _, p := range ev.Properties {
 		if strings.EqualFold(p.IANAToken, "X-MICROSOFT-CDO-BUSYSTATUS") {
 			switch strings.ToUpper(p.Value) {
@@ -331,10 +303,85 @@ func parseShowAs(ev *ics.VEvent) ShowAs {
 				return ShowAsOOF
 			case "WORKINGELSEWHERE":
 				return ShowAsWorkingElsewhere
+			case "BUSY":
+				return ShowAsBusy
 			}
 		}
 	}
+	// TRANSP:TRANSPARENT means free.
+	if p := ev.GetProperty(ics.ComponentPropertyTransp); p != nil {
+		if strings.ToUpper(p.Value) == "TRANSPARENT" {
+			return ShowAsFree
+		}
+	}
 	return ShowAsBusy
+}
+
+// calendar_owner is the owner's address, in lower case, when the feed names
+// it: Google titles a person's calendar (X-WR-CALNAME) with their address.
+// "" when it does not.
+func calendar_owner(cal *ics.Calendar) string {
+	for _, p := range cal.CalendarProperties {
+		if !strings.EqualFold(p.IANAToken, "X-WR-CALNAME") {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(p.Value))
+		if is_address(name) {
+			return name
+		}
+	}
+	return ""
+}
+
+func is_address(s string) bool {
+	at := strings.Index(s, "@")
+	return at > 0 && at < len(s)-1 && !strings.ContainsAny(s, " \t")
+}
+
+// mail_address strips "mailto:" from an ORGANIZER or ATTENDEE value.
+func mail_address(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) >= 7 && strings.EqualFold(v[:7], "mailto:") {
+		v = v[7:]
+	}
+	return strings.ToLower(strings.TrimSpace(v))
+}
+
+// owner_response finds the owner's ATTENDEE line and reads its PARTSTAT.
+// The organizer of a meeting has accepted it.
+func owner_response(ev *ics.VEvent, owner string) Response {
+	if owner == "" {
+		return ResponseUnknown
+	}
+	if p := ev.GetProperty(ics.ComponentPropertyOrganizer); p != nil && mail_address(p.Value) == owner {
+		return ResponseAccepted
+	}
+	for _, p := range ev.Properties {
+		if !strings.EqualFold(p.IANAToken, string(ics.ComponentPropertyAttendee)) || mail_address(p.Value) != owner {
+			continue
+		}
+		vals := p.ICalParameters["PARTSTAT"]
+		if len(vals) == 0 {
+			return ResponseNeedsAction // RFC 5545's default
+		}
+		return parse_partstat(vals[0])
+	}
+	return ResponseUnknown
+}
+
+func parse_partstat(v string) Response {
+	switch strings.ToUpper(strings.TrimSpace(v)) {
+	case "ACCEPTED":
+		return ResponseAccepted
+	case "TENTATIVE":
+		return ResponseTentative
+	case "NEEDS-ACTION":
+		return ResponseNeedsAction
+	case "DECLINED":
+		return ResponseDeclined
+	default:
+		return ResponseUnknown
+	}
 }
 
 // extractURL finds the first http(s) URL in a string.

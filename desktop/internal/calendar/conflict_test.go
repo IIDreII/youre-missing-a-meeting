@@ -67,13 +67,13 @@ func TestDeclined_FromAttendeePartstat(t *testing.T) {
 }
 
 func TestDeclined_NoOwnerNoAddress(t *testing.T) {
-	m := Meeting{attendance: map[string]string{"me@example.com": "DECLINED"}}
+	m := Meeting{attendance: map[string]Response{"me@example.com": ResponseDeclined}}
 	if m.Declined("") {
 		t.Error("with no address and no feed owner nothing is declined")
 	}
 }
 
-func TestPendingReminders_SkipDeclined(t *testing.T) {
+func TestPendingReminders_SkipsDeclined(t *testing.T) {
 	all, err := Parse([]byte(declined_feed), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -86,12 +86,17 @@ func TestPendingReminders_SkipDeclined(t *testing.T) {
 		Calendars:         []config.CalendarConfig{{ReminderMinutes: []int{5}}},
 	}
 
-	if got := PendingReminders(all, now, settings, never); len(got) != 1 {
-		t.Fatalf("without the setting a declined meeting is reminded, got %d", len(got))
-	}
-	settings.Calendars[0].SkipDeclined = true
 	if got := PendingReminders(all, now, settings, never); len(got) != 0 {
-		t.Fatalf("with SkipDeclined the declined meeting is skipped, got %v", got)
+		t.Fatalf("the feed owner declined, so nothing is due, got %v", got)
+	}
+	// Sam accepted: with MyEmail set to Sam the meeting is reminded.
+	settings.Calendars[0].MyEmail = "Sam@example.com"
+	if got := PendingReminders(all, now, settings, never); len(got) != 1 {
+		t.Fatalf("MyEmail picks whose answer counts, got %d", len(got))
+	}
+	settings.Calendars[0].MyEmail = "me@example.com"
+	if got := PendingReminders(all, now, settings, never); len(got) != 0 {
+		t.Fatalf("MyEmail declined, so nothing is due, got %v", got)
 	}
 }
 

@@ -198,7 +198,7 @@ func SaveSettings(ef *EnvFile, s Settings, path string) error {
 type calendar_env_keys struct {
 	url, name, reminder, skip_free, skip_all_day, muted, bearer, username, password string
 	free_busy, free_busy_include_away, free_busy_first_only, labels                 string
-	change_alerts, skip_declined, my_email                                          string
+	change_alerts, only_accepted, my_email                                          string
 }
 
 // calendar_keys returns the keys for calendar n (1-indexed). The first
@@ -221,7 +221,7 @@ func calendar_keys(n int) calendar_env_keys {
 			free_busy_first_only:   "OUTLOOK_ALERTS_CALENDAR_FREEBUSY_FIRST_ONLY",
 			labels:                 "OUTLOOK_ALERTS_CALENDAR_LABELS",
 			change_alerts:          "OUTLOOK_ALERTS_CALENDAR_CHANGE_ALERTS",
-			skip_declined:          "OUTLOOK_ALERTS_SKIP_DECLINED",
+			only_accepted:          "OUTLOOK_ALERTS_CALENDAR_ONLY_ACCEPTED",
 			my_email:               "OUTLOOK_ALERTS_CALENDAR_MY_EMAIL",
 		}
 	}
@@ -242,7 +242,7 @@ func calendar_keys(n int) calendar_env_keys {
 		free_busy_first_only:   p + "FREEBUSY_FIRST_ONLY",
 		labels:                 p + "LABELS",
 		change_alerts:          p + "CHANGE_ALERTS",
-		skip_declined:          p + "SKIP_DECLINED",
+		only_accepted:          p + "ONLY_ACCEPTED",
 		my_email:               p + "MY_EMAIL",
 	}
 }
@@ -251,7 +251,7 @@ func (k calendar_env_keys) all() []string {
 	return []string{
 		k.url, k.name, k.reminder, k.skip_free, k.skip_all_day, k.muted, k.bearer, k.username, k.password,
 		k.free_busy, k.free_busy_include_away, k.free_busy_first_only, k.labels, k.change_alerts,
-		k.skip_declined, k.my_email,
+		k.only_accepted, k.my_email,
 	}
 }
 
@@ -269,7 +269,7 @@ func settingsFromEnv(ef *EnvFile) Settings {
 			Name:         ef.get(k.name),
 			SkipFree:     parseBool(ef.get(k.skip_free)),
 			SkipAllDay:   parseBool(ef.get(k.skip_all_day)),
-			SkipDeclined: parseBool(ef.get(k.skip_declined)),
+			OnlyAccepted: parseBool(ef.get(k.only_accepted)),
 			MyEmail:      strings.TrimSpace(ef.get(k.my_email)),
 			Muted:        parseBool(ef.get(k.muted)),
 			BearerToken:  ef.get(k.bearer),
@@ -350,6 +350,10 @@ func settingsFromEnv(ef *EnvFile) Settings {
 		}
 	}
 	s.ChangeAlertDetails = parseBool(ef.get("OUTLOOK_ALERTS_CHANGE_ALERT_DETAILS"))
+	if v := ef.get("OUTLOOK_ALERTS_UPDATE_CHECK"); v != "" {
+		s.AutoCheckUpdates = parseBool(v)
+	}
+	s.AutoDownloadUpdates = parseBool(ef.get("OUTLOOK_ALERTS_UPDATE_AUTO_DOWNLOAD"))
 	return s
 }
 
@@ -368,7 +372,7 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 		setOrDelete(k.reminder, formatIntList(c.ReminderMinutes))
 		setOrDelete(k.skip_free, formatBool(c.SkipFree))
 		setOrDelete(k.skip_all_day, formatBool(c.SkipAllDay))
-		setOrDelete(k.skip_declined, format_optional_bool(c.SkipDeclined))
+		setOrDelete(k.only_accepted, format_optional_bool(c.OnlyAccepted))
 		setOrDelete(k.my_email, c.MyEmail)
 		setOrDelete(k.muted, formatBool(c.Muted))
 		setOrDelete(k.bearer, c.BearerToken)
@@ -435,6 +439,13 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 	}
 	setOrDelete("OUTLOOK_ALERTS_CHANGE_WINDOW_HOURS", change_window)
 	setOrDelete("OUTLOOK_ALERTS_CHANGE_ALERT_DETAILS", format_optional_bool(s.ChangeAlertDetails))
+	// Update checks are on unless turned off, so only "false" is written.
+	update_check := ""
+	if !s.AutoCheckUpdates {
+		update_check = "false"
+	}
+	setOrDelete("OUTLOOK_ALERTS_UPDATE_CHECK", update_check)
+	setOrDelete("OUTLOOK_ALERTS_UPDATE_AUTO_DOWNLOAD", format_optional_bool(s.AutoDownloadUpdates))
 }
 
 // ---- parse helpers ----

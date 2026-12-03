@@ -25,6 +25,20 @@ const (
 	ShowAsWorkingElsewhere
 )
 
+// Response is the calendar owner's answer to an invitation: the PARTSTAT of
+// their ATTENDEE line.
+type Response int
+
+const (
+	// ResponseUnknown means the feed does not say: no attendee lines, or the
+	// owner could not be identified.
+	ResponseUnknown Response = iota
+	ResponseAccepted
+	ResponseTentative
+	ResponseNeedsAction
+	ResponseDeclined
+)
+
 // Meeting is one (possibly expanded) occurrence of a calendar event.
 type Meeting struct {
 	UID         string
@@ -39,6 +53,8 @@ type Meeting struct {
 	IsAllDay    bool
 	CalendarIdx int // 0-indexed calendar this was fetched from
 	Sequence    int // SEQUENCE value; higher wins on duplicates
+	// Response is the owner's answer to the invitation, when the feed says.
+	Response Response
 	// IsFreeBusy marks an anonymous block from a free/busy-only feed. Its
 	// Summary is a generated display name, not the feed's placeholder.
 	IsFreeBusy bool
@@ -49,25 +65,32 @@ type Meeting struct {
 	// occurrence tells occurrences of one recurring event apart; see
 	// occurrence_id.
 	occurrence string
-	// attendance is each attendee's PARTSTAT, keyed by lowercased address.
-	attendance map[string]string
-	// feed_owner is the address the feed is named after, or "".
-	feed_owner string
+	// attendance is each attendee's answer, keyed by lowercased address.
+	attendance map[string]Response
 }
 
-// Declined reports whether the given attendee declined the meeting. With
-// email "" it asks about the feed's owner, when the feed names one (Google
-// names a primary calendar's feed after its address). A meeting that does
-// not list the attendee, or a feed with no attendees, is never declined.
+// ResponseFor is the answer email gave to the invitation. With email "" it is
+// Response, the answer of the owner the feed is named after (Google names a
+// primary calendar's feed after its address). The organizer has accepted,
+// and an address the meeting does not list gave no answer.
+func (m Meeting) ResponseFor(email string) Response {
+	addr := mail_address(email)
+	if addr == "" {
+		return m.Response
+	}
+	if mail_address(m.Organizer) == addr {
+		return ResponseAccepted
+	}
+	response, ok := m.attendance[addr]
+	if !ok {
+		return ResponseUnknown
+	}
+	return response
+}
+
+// Declined reports whether email declined the meeting; see ResponseFor.
 func (m Meeting) Declined(email string) bool {
-	addr := normalize_address(email)
-	if addr == "" {
-		addr = m.feed_owner
-	}
-	if addr == "" {
-		return false
-	}
-	return m.attendance[addr] == "DECLINED"
+	return m.ResponseFor(email) == ResponseDeclined
 }
 
 // MatchID identifies a meeting across fetches: UID plus RECURRENCE-ID (or the
@@ -78,6 +101,25 @@ func (m Meeting) MatchID() string {
 		return m.UID
 	}
 	return m.UID + "|" + m.occurrence
+}
+
+// IsAccepted reports whether the owner has accepted the meeting. A feed that
+// names no response counts as accepted unless Outlook marks the meeting
+// tentative, which is how it publishes an invitation not yet accepted.
+func (m Meeting) IsAccepted() bool {
+	return m.accepted(m.Response)
+}
+
+// accepted applies IsAccepted's rule to the given response.
+func (m Meeting) accepted(response Response) bool {
+	switch response {
+	case ResponseAccepted:
+		return true
+	case ResponseUnknown:
+		return m.ShowAs != ShowAsTentative
+	default:
+		return false
+	}
 }
 
 // Key identifies one occurrence of a meeting. Every occurrence of a recurring

@@ -77,8 +77,19 @@ func NewParagraph(text string) fyne.CanvasObject {
 	return w_inset_label(l)
 }
 
+// NewLeadParagraph returns wrapping body text in the primary color, for the
+// sentence a card leads with.
+func NewLeadParagraph(text string) fyne.CanvasObject {
+	l := widget.NewLabel(text)
+	l.Wrapping = fyne.TextWrapWord
+	return w_inset_label(l)
+}
+
 // SetToken changes the color and redraws.
 func (t *Text) SetToken(token fyne.ThemeColorName) {
+	if t.Token == token {
+		return
+	}
 	t.Token = token
 	t.Refresh()
 }

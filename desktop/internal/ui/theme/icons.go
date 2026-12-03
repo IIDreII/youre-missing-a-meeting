@@ -26,6 +26,7 @@ const (
 	IconVideo    IconName = "video"
 	IconPlus     IconName = "plus"
 	IconCheck    IconName = "check"
+	IconInfo     IconName = "info"
 )
 
 // icon_bodies are SVG bodies on a 16×16 grid drawn with stroke "{c}".
@@ -43,6 +44,7 @@ var icon_bodies = map[IconName]string{
 	IconVideo:    `<rect x="1.5" y="4" width="9" height="8" rx="1.5" fill="none" stroke="{c}" stroke-width="1.5"/><path d="m10.5 7 4-2v6l-4-2" fill="none" stroke="{c}" stroke-width="1.5" stroke-linejoin="round"/>`,
 	IconPlus:     `<path d="M8 3v10M3 8h10" fill="none" stroke="{c}" stroke-width="1.6" stroke-linecap="round"/>`,
 	IconCheck:    `<path d="m3.5 8.5 3 3 6-7" fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
+	IconInfo:     `<circle cx="8" cy="8" r="6.25" fill="none" stroke="{c}" stroke-width="1.5"/><path d="M8 7.25v4M8 4.75v.01" fill="none" stroke="{c}" stroke-width="1.6" stroke-linecap="round"/>`,
 }
 
 var (

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -55,6 +56,9 @@ func main() {
 	setup_logging(state_dir)
 
 	release, err := singleinstance.Acquire(state_dir)
+	// release_lock is idempotent: it runs before an update relaunches the
+	// app, and again on the way out.
+	release_lock := func() {}
 	switch {
 	case errors.Is(err, singleinstance.ErrAlreadyRunning):
 		log.Print("another instance is already running; exiting")
@@ -63,7 +67,9 @@ func main() {
 		// A broken lock must not keep the app from starting.
 		log.Printf("single-instance lock unavailable: %v", err)
 	default:
-		defer release()
+		var once sync.Once
+		release_lock = func() { once.Do(release) }
+		defer release_lock()
 	}
 
 	env_path := *env_flag
@@ -110,6 +116,7 @@ func main() {
 
 	var settings_win fyne.Window
 	var tray_mgr *tray.Manager
+	settings_nav := &uisettings.Navigator{}
 
 	// Called from the engine goroutine; Fyne calls must go through fyne.Do.
 	notify_fn := func(title, body string) {
@@ -137,6 +144,43 @@ func main() {
 
 	exec_path, exec_err := os.Executable()
 
+	update_svc := updater.NewService(updater.Options{
+		Current: version,
+		Dir:     filepath.Join(state_dir, "updates"),
+		AutoDownload: func() bool {
+			cfg_mu.Lock()
+			defer cfg_mu.Unlock()
+			return cfg.AutoDownloadUpdates
+		},
+	})
+	update_ctx, stop_updates := context.WithCancel(context.Background())
+	defer stop_updates()
+	// pending_relaunch starts the new version after the app has quit.
+	var pending_relaunch updater.RelaunchFunc
+	updates := &update_controller{
+		svc: update_svc,
+		ctx: update_ctx,
+		on_installed: func(relaunch updater.RelaunchFunc) {
+			fyne.Do(func() {
+				pending_relaunch = relaunch
+				a.Quit()
+			})
+		},
+	}
+
+	restart := &coalescer{delay: engine_restart_delay, run: func() {
+		cfg_mu.Lock()
+		latest := cfg
+		cfg_mu.Unlock()
+		eng.Stop()
+		apply_timezone(latest.Timezone)
+		eng.UpdateSettings(latest)
+		eng.Start()
+		if tray_mgr != nil {
+			tray_mgr.Update()
+		}
+	}}
+
 	on_save := func(new_cfg config.Settings) error {
 		// Mute is set from the tray popover, so the settings window may hold
 		// a stale copy: keep the current mute for each feed it still lists.
@@ -153,20 +197,24 @@ func main() {
 			log.Printf("save settings: %v", save_err)
 			return fmt.Errorf("could not write %s: %w", env_path, save_err)
 		}
-		if exec_err == nil {
+		cfg_mu.Lock()
+		old_cfg := cfg
+		cfg = new_cfg
+		cfg_mu.Unlock()
+		turned_on_download := new_cfg.AutoDownloadUpdates && !old_cfg.AutoDownloadUpdates
+		if turned_on_download && update_svc.Snapshot().State == updater.StateAvailable {
+			updates.Download()
+		}
+		if exec_err == nil && new_cfg.StartAtLogin != old_cfg.StartAtLogin {
 			if as_err := autostart.Set(new_cfg.StartAtLogin, exec_path); as_err != nil {
 				log.Printf("autostart: %v", as_err)
 			}
 		}
-		cfg_mu.Lock()
-		cfg = new_cfg
-		cfg_mu.Unlock()
-		eng.Stop()
-		apply_timezone(new_cfg.Timezone)
-		eng.UpdateSettings(new_cfg)
-		eng.Start()
-		if tray_mgr != nil {
-			tray_mgr.Update()
+		// Only restart the engine for settings it uses, and only once edits
+		// settle: a restart refetches every feed, and autosave fires on each
+		// pause in typing.
+		if engine_settings_changed(old_cfg, new_cfg) {
+			restart.trigger()
 		}
 		return nil
 	}
@@ -191,9 +239,11 @@ func main() {
 				}
 				return false
 			},
-			Version: version,
+			Version:   version,
+			Updates:   updates,
+			Navigator: settings_nav,
+			OnClosed:  func() { settings_win = nil },
 		})
-		settings_win.SetOnClosed(func() { settings_win = nil })
 	}
 
 	// Muting from the popover takes effect at once and is written to the
@@ -223,20 +273,38 @@ func main() {
 		OnSettings: on_settings,
 		Calendars:  current_calendars,
 		OnMute:     on_mute,
+		OnUpdate: func() {
+			on_settings()
+			settings_nav.ShowAbout()
+		},
 	})
 	tray_mgr.StartPeriodicUpdate()
 
-	// Background update checker: waits 15 s then polls every 24 h.
-	go func() {
-		time.Sleep(15 * time.Second)
-		for {
-			tag, err := updater.LatestTag()
-			if err == nil && updater.IsNewer(tag, version) {
-				tray_mgr.SetUpdateAvailable(tag)
-			}
-			time.Sleep(24 * time.Hour)
+	// The tray shows a found update, and a finished download asks the user
+	// to install it; nothing installs without their click.
+	last_state := update_svc.Snapshot().State
+	var last_state_mu sync.Mutex
+	update_svc.Subscribe(func(snap updater.Snapshot) {
+		last_state_mu.Lock()
+		became_ready := snap.State == updater.StateReady && last_state != updater.StateReady
+		last_state = snap.State
+		last_state_mu.Unlock()
+		switch snap.State {
+		case updater.StateAvailable, updater.StateDownloading, updater.StateReady:
+			tray_mgr.SetUpdate(snap.Latest, snap.State == updater.StateReady)
+		case updater.StateUpToDate:
+			tray_mgr.SetUpdate("", false)
 		}
-	}()
+		if became_ready {
+			notify_update_ready(a, snap.Latest)
+		}
+	})
+	// Checks 15 s after start, then daily while the setting is on.
+	go update_svc.Run(update_ctx, 15*time.Second, 24*time.Hour, func() bool {
+		cfg_mu.Lock()
+		defer cfg_mu.Unlock()
+		return cfg.AutoCheckUpdates
+	})
 
 	// Start engine only if config is valid; otherwise prompt for settings.
 	validation_errs := config.Validate(cfg)
@@ -250,6 +318,59 @@ func main() {
 	a.Run()
 
 	eng.Stop()
+	stop_updates()
+	if pending_relaunch != nil {
+		// The new version must be able to take the instance lock.
+		release_lock()
+		if err := pending_relaunch(); err != nil {
+			log.Printf("start updated app: %v", err)
+		}
+	}
+}
+
+// notify_update_ready asks the user to install a downloaded update.
+func notify_update_ready(a fyne.App, tag string) {
+	fyne.Do(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("update notification failed: %v", r)
+			}
+		}()
+		a.SendNotification(&fyne.Notification{
+			Title:   "Update ready to install",
+			Content: "Version " + tag + " has downloaded. Open Settings, then About, to install it.",
+		})
+	})
+}
+
+// update_controller runs the update service for the settings window: each
+// action runs in the background and reports through the service.
+type update_controller struct {
+	svc *updater.Service
+	ctx context.Context
+	// on_installed quits the app; relaunch then starts the new version.
+	on_installed func(relaunch updater.RelaunchFunc)
+}
+
+func (u *update_controller) Snapshot() updater.Snapshot { return u.svc.Snapshot() }
+
+func (u *update_controller) Subscribe(f func(updater.Snapshot)) func() {
+	return u.svc.Subscribe(f)
+}
+
+func (u *update_controller) Check() { go u.svc.Check(u.ctx) }
+
+func (u *update_controller) Download() { go u.svc.Download(u.ctx) }
+
+func (u *update_controller) Install() {
+	go func() {
+		relaunch, err := u.svc.Install()
+		if err != nil {
+			log.Printf("install update: %v", err)
+			return
+		}
+		u.on_installed(relaunch)
+	}()
 }
 
 // apply_timezone makes the Timezone setting the process-wide local zone, which

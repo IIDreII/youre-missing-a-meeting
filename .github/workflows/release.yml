@@ -68,7 +68,7 @@ jobs:
       - name: Package as .app bundle
         working-directory: desktop
         run: |
-          APP="YoureM​issingAMeeting.app"
+          APP="YoureMissingAMeeting.app"
           mkdir -p "$APP/Contents/MacOS"
           mkdir -p "$APP/Contents/Resources"
           cp ymm "$APP/Contents/MacOS/ymm"
@@ -89,6 +89,8 @@ jobs:
           </plist>
           PLIST
           tar czf ymm_${{ github.ref_name }}_darwin_amd64.tar.gz "$APP"
+          # The in-app updater verifies the download against this.
+          shasum -a 256 ymm_${{ github.ref_name }}_darwin_amd64.tar.gz > ymm_${{ github.ref_name }}_darwin_amd64.tar.gz.sha256
 
       - name: Upload to release
         working-directory: desktop
@@ -97,6 +99,7 @@ jobs:
         run: |
           gh release upload ${{ github.ref_name }} \
             ymm_${{ github.ref_name }}_darwin_amd64.tar.gz \
+            ymm_${{ github.ref_name }}_darwin_amd64.tar.gz.sha256 \
             --repo ${{ github.repository }}
 
   # macOS arm64: native build on Apple Silicon runner (macos-latest); packaged as .app bundle.
@@ -123,7 +126,7 @@ jobs:
       - name: Package as .app bundle
         working-directory: desktop
         run: |
-          APP="YoureM​issingAMeeting.app"
+          APP="YoureMissingAMeeting.app"
           mkdir -p "$APP/Contents/MacOS"
           mkdir -p "$APP/Contents/Resources"
           cp ymm "$APP/Contents/MacOS/ymm"
@@ -144,6 +147,8 @@ jobs:
           </plist>
           PLIST
           tar czf ymm_${{ github.ref_name }}_darwin_arm64.tar.gz "$APP"
+          # The in-app updater verifies the download against this.
+          shasum -a 256 ymm_${{ github.ref_name }}_darwin_arm64.tar.gz > ymm_${{ github.ref_name }}_darwin_arm64.tar.gz.sha256
 
       - name: Upload to release
         working-directory: desktop
@@ -152,6 +157,7 @@ jobs:
         run: |
           gh release upload ${{ github.ref_name }} \
             ymm_${{ github.ref_name }}_darwin_arm64.tar.gz \
+            ymm_${{ github.ref_name }}_darwin_arm64.tar.gz.sha256 \
             --repo ${{ github.repository }}
 
   # Headless container image for linux amd64/arm64/armv7, pushed to GHCR.
@@ -220,7 +226,10 @@ jobs:
           makensis installer.nsi
 
       - name: Rename installer
-        run: mv ymm_installer.exe ymm_${{ github.ref_name }}_windows_amd64_installer.exe
+        run: |
+          mv ymm_installer.exe ymm_${{ github.ref_name }}_windows_amd64_installer.exe
+          # The in-app updater verifies the download against this.
+          sha256sum ymm_${{ github.ref_name }}_windows_amd64_installer.exe > ymm_${{ github.ref_name }}_windows_amd64_installer.exe.sha256
 
       - name: Upload installer to release
         env:
@@ -228,5 +237,6 @@ jobs:
         run: |
           gh release upload ${{ github.ref_name }} \
             ymm_${{ github.ref_name }}_windows_amd64_installer.exe \
+            ymm_${{ github.ref_name }}_windows_amd64_installer.exe.sha256 \
             --repo ${{ github.repository }}
 

@@ -202,12 +202,12 @@ Caption-size text placed next to the control that produced it. Used instead of i
 
 **Window:** 480 × ~520, titled "Settings", standard OS frame, resizable down to 420 wide. A second open request focuses the existing window.
 
-**Sidebar** (132 px, `surface_2`): Calendars · Alerts · General · *ADVANCED* · Webhooks. Saved indicator pinned at the bottom.
+**Sidebar** (132 px, `surface_2`): Calendars · Alerts · General · *ADVANCED* · Webhooks. About and the Saved indicator pinned at the bottom.
 
 **Calendars pane**
 - Header "Calendars" + secondary "+ Add".
 - List group of expandable rows: dot, name, subtitle `masked URL · 15, 5, 0 min` (or `Muted · …`).
-- Edit area: Feed URL (mono), Name, "Remind me before" chips (0, 1, 5, 10, 15, 30 plus chip input), switches "Skip meetings marked Free" and "Skip all-day events", "Sign-in (optional)" with bearer token and username/password, footer with "Test feed" + inline result and a "Remove" danger link.
+- Edit area: Feed URL (mono), Name, "Remind me before" chips (0, 1, 5, 10, 15, 30 plus chip input), switches "Skip meetings marked Free", "Skip all-day events" and "Change alerts" (caption "Added, moved or cancelled meetings"; switch labels and captions truncate rather than run under the switch), "Sign-in (optional)" with bearer token and username/password, footer with "Test feed" + inline result and a "Remove" danger link.
 - Empty state: "Add an iCal or WebCal link to start getting reminders." with the Add button.
 
 **Alerts pane**
@@ -220,7 +220,13 @@ Caption-size text placed next to the control that produced it. Used instead of i
 - Time zone (select, first option "System (<detected zone>)").
 - Check every (seconds input).
 - Settings file: Import · Export.
-- Footer caption: version and "Check for updates" link.
+
+**About pane** (full requirement in `about-and-updates.md`)
+- App icon, name and version (mono).
+- "Human software, written by AI" card on `surface_2`.
+- Updates group: status row with one action (Check now, Download, Restart and install, Try again), "Check for updates automatically", "Download updates automatically" (asks before installing), and a "What's new" link.
+- License group: MIT License with a Show/Hide toggle for the full text, and the bundled font credits.
+- Links: Source code · Report a problem.
 
 **Webhooks pane** (Advanced)
 - One-line explanation, "+ Add", expandable rows titled by format with subtitle `masked URL · scope`.

@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -61,6 +63,9 @@ type Engine struct {
 	// by_calendar is the last successful fetch of each calendar, so one feed
 	// being down does not blank out the others (or itself). Loop goroutine only.
 	by_calendar [][]calendar.Meeting
+	// parsed caches each calendar's last parse by feed body, so a feed that
+	// has not changed is not parsed again every minute. Loop goroutine only.
+	parsed map[int]parsed_feed
 
 	runMu  sync.Mutex // guards cancel and the Start/Stop lifecycle
 	cancel context.CancelFunc
@@ -160,14 +165,37 @@ func (e *Engine) UpdateSettings(s config.Settings) {
 		log.Printf("engine: UpdateSettings called while running; ignored")
 		return
 	}
+	same_feeds := same_feeds(e.settings.Calendars, s.Calendars)
 	e.settings = s
 	e.load_muted()
+	if same_feeds {
+		// Only reminder rules, webhooks or the like changed: keep showing
+		// the meetings already fetched rather than blanking the tray until
+		// the next fetch.
+		return
+	}
 	// Calendar indices may have changed, so cached meetings are stale.
 	e.by_calendar = nil
+	e.parsed = nil
 	e.meetingsMu.Lock()
 	e.meetings = nil
 	e.meetingsMu.Unlock()
 	e.setStatus(StatusIdle, nil)
+}
+
+// same_feeds reports whether a and b fetch and parse the same feeds in the
+// same order.
+func same_feeds(a, b []config.CalendarConfig) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if calendar_fingerprint(a[i]) != calendar_fingerprint(b[i]) ||
+			a[i].BearerToken != b[i].BearerToken || a[i].Username != b[i].Username || a[i].Password != b[i].Password {
+			return false
+		}
+	}
+	return true
 }
 
 // SetPaused pauses alerts until Resume is called (true) or resumes them
@@ -335,7 +363,7 @@ func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 				Password:    cal.Password,
 			}
 		}
-		meetings, err := fetch_one(ctx, cal, auth, i)
+		meetings, err := e.fetch_one(ctx, cal, auth, i)
 		if err != nil {
 			if first_err == nil {
 				first_err = fmt.Errorf("%s: %w", calendar_label(cal, i), err)
@@ -356,17 +384,63 @@ func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 	return all, first_err
 }
 
-func fetch_one(ctx context.Context, cal config.CalendarConfig, auth *calendar.FetchAuth, idx int) ([]calendar.Meeting, error) {
+// parsed_feed is one calendar's parse, valid for the same body and settings.
+type parsed_feed struct {
+	key       string // calendar_fingerprint + body hash
+	parsed_at time.Time
+	meetings  []calendar.Meeting
+}
+
+// reparse_after bounds how long a parse is reused: recurrences are expanded
+// relative to now, so even an unchanged feed is expanded again now and then.
+const reparse_after = time.Hour
+
+func (e *Engine) fetch_one(ctx context.Context, cal config.CalendarConfig, auth *calendar.FetchAuth, idx int) ([]calendar.Meeting, error) {
 	// calendar.Fetch already strips the URL from its errors.
 	data, err := calendar.Fetch(ctx, cal.URL, auth)
 	if err != nil {
 		return nil, err
 	}
+	sum := sha256.Sum256(data)
+	key := calendar_fingerprint(cal) + hex.EncodeToString(sum[:])
+	now := time.Now()
+	if prev, ok := e.parsed[idx]; ok && prev.key == key && now.Sub(prev.parsed_at) < reparse_after {
+		return prev.meetings, nil
+	}
 	meetings, err := calendar.Parse(data, idx)
 	if err != nil {
 		return nil, fmt.Errorf("parse failed: %w", err)
 	}
-	return calendar.ApplyFreeBusy(meetings, cal, idx), nil
+	meetings = trim_window(calendar.ApplyFreeBusy(meetings, cal, idx), now)
+	if e.parsed == nil {
+		e.parsed = map[int]parsed_feed{}
+	}
+	e.parsed[idx] = parsed_feed{key: key, parsed_at: now, meetings: meetings}
+	return meetings, nil
+}
+
+// keep_past and keep_ahead bound the meetings the engine holds. Parse
+// expands recurrences a year back, which for a long-running daily series is
+// thousands of finished occurrences that nothing uses but every reader of
+// UpcomingMeetings (the popover, once a second) would copy.
+const (
+	keep_past  = 24 * time.Hour
+	keep_ahead = 45 * 24 * time.Hour
+)
+
+// trim_window keeps the meetings that end after now-keep_past and start
+// before now+keep_ahead.
+func trim_window(meetings []calendar.Meeting, now time.Time) []calendar.Meeting {
+	from := now.Add(-keep_past)
+	until := now.Add(keep_ahead)
+	out := make([]calendar.Meeting, 0, len(meetings))
+	for _, m := range meetings {
+		if m.End.Before(from) || m.Start.After(until) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func calendar_label(cal config.CalendarConfig, idx int) string {

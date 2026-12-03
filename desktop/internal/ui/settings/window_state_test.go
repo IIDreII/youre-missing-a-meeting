@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
 
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
 	w "github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/widgets"
@@ -41,8 +40,9 @@ func new_test_state(t *testing.T, cfg config.Settings, on_save OnSaveFunc) *stat
 		pane_alerts:    s.build_alerts_pane,
 		pane_general:   s.build_general_pane,
 		pane_webhooks:  s.build_webhooks_pane,
+		pane_about:     s.build_about_pane,
 	}
-	s.pane_host = container.NewStack()
+	s.pane_host = w.Relayout()
 	return s
 }
 
