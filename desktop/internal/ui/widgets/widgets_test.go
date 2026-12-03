@@ -7,6 +7,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
 	fynetheme "fyne.io/fyne/v2/theme"
@@ -634,6 +635,9 @@ func TestStacks(t *testing.T) {
 	if chips[5].Position().Y != chips[0].Position().Y {
 		t.Error("flow keeps chips on one line when they fit")
 	}
+	if f.MinSize().Height != 20 {
+		t.Errorf("flow min height = %v, want one row at the width it was laid out at", f.MinSize().Height)
+	}
 	if Inset(hidden, 1, 1, 1, 1).MinSize() != fyne.NewSize(0, 0) {
 		t.Error("an inset around a hidden object collapses")
 	}
@@ -641,5 +645,42 @@ func TestStacks(t *testing.T) {
 	empty.Resize(fyne.NewSize(10, 10))
 	if NewFlow(4, 0).MinSize().Height != 0 {
 		t.Error("an empty flow has no height")
+	}
+}
+
+func TestRelayout_SecondPassPicksUpFlowHeight(t *testing.T) {
+	new_test_app(t)
+	var chips []fyne.CanvasObject
+	for i := 0; i < 6; i++ {
+		c := canvas.NewRectangle(color.Black)
+		c.SetMinSize(fyne.NewSize(40, 20))
+		chips = append(chips, c)
+	}
+	f := NewFlow(4, 100, chips...)
+	below := canvas.NewRectangle(color.Black)
+	below.SetMinSize(fyne.NewSize(10, 10))
+	scroll := container.NewVScroll(NewVStack(0, f, below))
+	host := Relayout(scroll)
+	if host.MinSize() != scroll.MinSize() {
+		t.Error("relayout takes its child's min size")
+	}
+	host.Resize(fyne.NewSize(1000, 300))
+	if f.Size().Height != 20 || below.Position().Y != 20 {
+		t.Errorf("after widening the flow is %v tall and the next row at %v, want 20 and 20", f.Size().Height, below.Position().Y)
+	}
+	host.Resize(fyne.NewSize(100, 300))
+	if f.Size().Height != 68 || below.Position().Y != 68 {
+		t.Errorf("after narrowing the flow is %v tall and the next row at %v, want 68 and 68", f.Size().Height, below.Position().Y)
+	}
+
+	plain := canvas.NewRectangle(color.Black)
+	plain.SetMinSize(fyne.NewSize(5, 5))
+	other := Relayout(plain)
+	other.Resize(fyne.NewSize(30, 30))
+	if plain.Size() != fyne.NewSize(30, 30) {
+		t.Errorf("relayout sizes a plain child to fill: %v", plain.Size())
+	}
+	if Relayout().MinSize() != fyne.NewSize(0, 0) {
+		t.Error("an empty relayout has no size")
 	}
 }

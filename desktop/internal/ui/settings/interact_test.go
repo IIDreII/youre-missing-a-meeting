@@ -180,7 +180,7 @@ func TestCalendarEditor_EditsFields(t *testing.T) {
 
 	switch_after(root, "Skip meetings marked Free").Tapped(nil)
 	switch_after(root, "Skip all-day events").Tapped(nil)
-	switch_after(root, "Alert me when meetings are added, moved or cancelled").Tapped(nil)
+	switch_after(root, change_alerts_label).Tapped(nil)
 	c := s.cfg.Calendars[0]
 	if !c.SkipFree || !c.SkipAllDay || !c.NoChangeAlerts {
 		t.Errorf("switches not applied: %+v", c)
