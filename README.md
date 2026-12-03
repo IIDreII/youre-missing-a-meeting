@@ -253,6 +253,12 @@ OUTLOOK_ALERTS_SKIP_ALL_DAY=true
 # Numbered calendars use OUTLOOK_ALERTS_CALENDAR_N_ONLY_ACCEPTED.
 OUTLOOK_ALERTS_CALENDAR_ONLY_ACCEPTED=false
 
+# The address whose answers to invitations count (read from the feed's
+# ATTENDEE replies). Leave it unset to use the address the feed is named
+# after, as Google's primary calendar feeds are. Numbered calendars use
+# OUTLOOK_ALERTS_CALENDAR_N_MY_EMAIL.
+OUTLOOK_ALERTS_CALENDAR_MY_EMAIL=you@example.com
+
 # Mute this calendar: its meetings still show in the tray, but it sends no
 # desktop or webhook alerts. Numbered calendars use OUTLOOK_ALERTS_CALENDAR_N_MUTED.
 OUTLOOK_ALERTS_CALENDAR_MUTED=false
@@ -296,6 +302,8 @@ OUTLOOK_ALERTS_CHANGE_ALERT_DETAILS=false
 ```
 
 For ntfy, use the topic URL (`https://ntfy.sh/my-topic`) as the webhook URL.
+
+Meetings that start at the same minute are announced together ("2 meetings in 5 min", one title per line) in the desktop notification and in Slack, Discord and ntfy messages; JSON webhooks still get one payload per meeting. A reminder for a meeting that overlaps another adds a line such as "Overlaps Cabal Leads", and JSON payloads carry the clashing titles in `overlaps`.
 
 Additional calendar feeds use a numbered suffix: `OUTLOOK_ALERTS_CALENDAR_2_URL`, `OUTLOOK_ALERTS_CALENDAR_2_NAME`, etc. (up to 20).
 

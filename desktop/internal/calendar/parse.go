@@ -33,6 +33,8 @@ type rawEvent struct {
 	sequence       int
 	description    string
 	response       Response
+	// attendance maps each attendee's lowercased address to their answer.
+	attendance map[string]Response
 }
 
 // Parse converts raw .ics bytes into a list of Meetings.
@@ -90,6 +92,7 @@ func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
 
 			is_placeholder: is_placeholder_event(re),
 			occurrence:     occurrence_id(re),
+			attendance:     re.attendance,
 		})
 	}
 	sort.SliceStable(meetings, func(i, j int) bool {
@@ -169,6 +172,7 @@ func parseVEvent(ev *ics.VEvent, vtimezones map[string]*time.Location) (rawEvent
 
 	re.status = parseStatus(ev)
 	re.showAs = parseShowAs(ev)
+	re.attendance = parse_attendance(ev)
 
 	if p := ev.GetProperty(ics.ComponentPropertyRrule); p != nil {
 		re.rrule = p.Value
@@ -260,6 +264,30 @@ func parseStatus(ev *ics.VEvent) MeetingStatus {
 	}
 }
 
+// parse_attendance reads each ATTENDEE's PARTSTAT. An attendee without one
+// has not answered (RFC 5545 defaults it to NEEDS-ACTION).
+func parse_attendance(ev *ics.VEvent) map[string]Response {
+	var out map[string]Response
+	for _, p := range ev.Properties {
+		if !strings.EqualFold(p.IANAToken, string(ics.ComponentPropertyAttendee)) {
+			continue
+		}
+		addr := mail_address(p.Value)
+		if addr == "" {
+			continue
+		}
+		response := ResponseNeedsAction
+		if vals := p.ICalParameters["PARTSTAT"]; len(vals) > 0 {
+			response = parse_partstat(strings.Trim(vals[0], `"`))
+		}
+		if out == nil {
+			out = map[string]Response{}
+		}
+		out[addr] = response
+	}
+	return out
+}
+
 // parseShowAs reads X-MICROSOFT-CDO-BUSYSTATUS, which is more precise than
 // TRANSP and so wins over it: Outlook can publish an invitation not yet
 // accepted as TRANSPARENT and TENTATIVE, and it must not be taken for free.
@@ -316,7 +344,7 @@ func mail_address(v string) string {
 	if len(v) >= 7 && strings.EqualFold(v[:7], "mailto:") {
 		v = v[7:]
 	}
-	return strings.ToLower(v)
+	return strings.ToLower(strings.TrimSpace(v))
 }
 
 // owner_response finds the owner's ATTENDEE line and reads its PARTSTAT.

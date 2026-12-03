@@ -338,9 +338,7 @@ func (e *Engine) tick(ctx context.Context) {
 		e.dispatch_change(ctx, c, now)
 	}
 	reminders := calendar.PendingReminders(meetings, now, e.settings, e.state.HasSent)
-	for _, r := range reminders {
-		e.dispatch(ctx, r)
-	}
+	e.dispatch_all(ctx, reminders)
 	e.fire_expired_snoozes(ctx, meetings, now)
 
 	if err = e.state.Prune(); err != nil {
@@ -452,50 +450,81 @@ func calendar_label(cal config.CalendarConfig, idx int) string {
 	return fmt.Sprintf("calendar %d", idx+1)
 }
 
+// dispatch announces one reminder; see dispatch_all.
 func (e *Engine) dispatch(ctx context.Context, r calendar.Reminder) {
-	key := r.Meeting.Key()
+	e.dispatch_all(ctx, []calendar.Reminder{r})
+}
 
-	e.snoozeMu.Lock()
-	_, is_snoozed := e.snoozed[key]
-	e.snoozeMu.Unlock()
+// dispatch_all announces the reminders due in one check. Reminders for
+// meetings that start at the same minute go out as one alert, so one
+// notification cannot hide another and the clash is plain.
+func (e *Engine) dispatch_all(ctx context.Context, reminders []calendar.Reminder) {
+	paused := e.paused_at(time.Now())
+	var loud []calendar.Reminder
+	for _, r := range reminders {
+		e.snoozeMu.Lock()
+		_, is_snoozed := e.snoozed[r.Meeting.Key()]
+		e.snoozeMu.Unlock()
 
-	// A snoozed meeting is announced by fire_expired_snoozes instead, and a
-	// paused engine or muted calendar drops the alert. Either way the
-	// reminder is consumed, so unmuting or resuming does not replay it.
-	if !is_snoozed && !e.paused_at(time.Now()) && !e.is_muted(r.Meeting.CalendarIdx) {
-		e.deliver(ctx, r)
+		// A snoozed meeting is announced by fire_expired_snoozes instead, and
+		// a paused engine or muted calendar drops the alert. Either way the
+		// reminder is consumed, so unmuting or resuming does not replay it.
+		if !is_snoozed && !paused && !e.is_muted(r.Meeting.CalendarIdx) {
+			loud = append(loud, r)
+		}
+	}
+	for _, a := range calendar.GroupReminders(loud) {
+		e.deliver(ctx, a)
 	}
 
 	// Record after sending so a crash mid-send doesn't suppress the reminder.
-	for _, mins := range append([]int{r.MinutesBefore}, r.Superseded...) {
-		if err := e.state.MarkSent(key, mins); err != nil {
-			log.Printf("mark sent: %v", err)
+	for _, r := range reminders {
+		key := r.Meeting.Key()
+		for _, mins := range append([]int{r.MinutesBefore}, r.Superseded...) {
+			if err := e.state.MarkSent(key, mins); err != nil {
+				log.Printf("mark sent: %v", err)
+			}
 		}
 	}
 }
 
-// deliver sends one reminder to the desktop and to every matching webhook.
-func (e *Engine) deliver(ctx context.Context, r calendar.Reminder) {
+// deliver sends one alert to the desktop and to every matching webhook. A
+// webhook sees only the alert's meetings on its calendars; chat and ntfy
+// webhooks get them in one message, JSON webhooks one payload per meeting.
+func (e *Engine) deliver(ctx context.Context, a calendar.Alert) {
 	now := time.Now()
 
 	if e.settings.DesktopNotifications && e.notify != nil {
-		e.notify(r.Title(now), r.Body())
+		e.notify(a.Title(now), a.Body())
 	}
 
 	for _, wh := range e.settings.Webhooks {
-		if !webhookAppliesToCalendar(wh, r.Meeting.CalendarIdx) {
+		var mine []calendar.Reminder
+		for _, r := range a.Reminders {
+			if webhookAppliesToCalendar(wh, r.Meeting.CalendarIdx) {
+				mine = append(mine, r)
+			}
+		}
+		if len(mine) == 0 {
 			continue
 		}
-		payload, err := webhook.Format(wh.Format, webhook.Payload{
-			Reminder: r,
-			Now:      now,
-		})
-		if err != nil {
-			log.Printf("format webhook: %v", err)
-			continue
+		var payloads []webhook.Payload
+		if len(mine) > 1 && wh.Format != config.FormatJSON {
+			payloads = append(payloads, webhook.Payload{Reminder: mine[0], Group: mine, Now: now})
+		} else {
+			for _, r := range mine {
+				payloads = append(payloads, webhook.Payload{Reminder: r, Now: now})
+			}
 		}
-		if err = webhook.Send(ctx, wh, payload); err != nil {
-			log.Printf("send webhook: %v", err)
+		for _, p := range payloads {
+			body, err := webhook.Format(wh.Format, p)
+			if err != nil {
+				log.Printf("format webhook: %v", err)
+				continue
+			}
+			if err = webhook.Send(ctx, wh, body); err != nil {
+				log.Printf("send webhook: %v", err)
+			}
 		}
 	}
 }
@@ -547,7 +576,8 @@ func (e *Engine) fire_expired_snoozes(ctx context.Context, meetings []calendar.M
 				if mins < 0 {
 					mins = 0
 				}
-				e.deliver(ctx, calendar.Reminder{Meeting: m, MinutesBefore: mins, FireAt: now})
+				r := calendar.Reminder{Meeting: m, MinutesBefore: mins, FireAt: now}
+				e.deliver(ctx, calendar.Alert{Reminders: []calendar.Reminder{r}})
 			}
 			break
 		}

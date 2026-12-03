@@ -251,3 +251,56 @@ func TestFormat_ChangeOtherFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestFormat_GroupMessage(t *testing.T) {
+	a := makeReminder("Cabal Leads", 5)
+	b := makeReminder("Informal outbrief", 5)
+	b.Meeting.UID = "other"
+	b.Meeting.JoinURL = "https://meet.example.com/x"
+	now := a.Meeting.Start.Add(-5 * time.Minute)
+	p := Payload{Reminder: a, Group: []calendar.Reminder{a, b}, Now: now}
+
+	body, err := Format(config.FormatDiscord, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var discord map[string]string
+	if err = json.Unmarshal(body, &discord); err != nil {
+		t.Fatal(err)
+	}
+	want := "2 meetings in 5 min at 10:00 AM\n• **Cabal Leads**\n• **Informal outbrief** https://meet.example.com/x"
+	if discord["content"] != want {
+		t.Errorf("content = %q\nwant      %q", discord["content"], want)
+	}
+
+	body, err = Format(config.FormatNtfy, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ntfy map[string]any
+	if err = json.Unmarshal(body, &ntfy); err != nil {
+		t.Fatal(err)
+	}
+	if ntfy["title"] != "2 meetings in 5 min" || ntfy["message"] != "Cabal Leads\nInformal outbrief" {
+		t.Errorf("ntfy = %v", ntfy)
+	}
+}
+
+func TestFormat_OverlapNote(t *testing.T) {
+	r := makeReminder("Informal outbrief", 5)
+	r.Overlaps = []calendar.Meeting{{Summary: "Cabal Leads"}}
+	body, err := Format(config.FormatSlack, Payload{Reminder: r, Now: r.Meeting.Start.Add(-5 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `Overlaps Cabal Leads`) {
+		t.Errorf("slack body lacks overlap note: %s", body)
+	}
+	body, err = Format(config.FormatJSON, Payload{Reminder: makeReminder("Solo", 5), Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"overlaps":[]`) {
+		t.Errorf("json overlaps should be an empty list: %s", body)
+	}
+}

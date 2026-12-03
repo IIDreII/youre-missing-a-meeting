@@ -116,7 +116,14 @@ func calendar_name(cals []config.CalendarConfig, idx int) string {
 // text ("Overlaps 1:1 with Sam") or "".
 func meta_line(m calendar.Meeting, all []calendar.Meeting, cals []config.CalendarConfig) (meta, conflict string) {
 	meta = clock(m.Start) + " to " + clock(m.End) + " · " + calendar_name(cals, m.CalendarIdx)
-	others := calendar.Overlapping(m, all)
+	var others []calendar.Meeting
+	for _, o := range calendar.Overlapping(m, all) {
+		// A meeting you declined, or one its calendar skips, is no clash.
+		if o.CalendarIdx >= 0 && o.CalendarIdx < len(cals) && !calendar.IsRemindable(o, cals[o.CalendarIdx]) {
+			continue
+		}
+		others = append(others, o)
+	}
 	if len(others) == 0 {
 		return meta, ""
 	}

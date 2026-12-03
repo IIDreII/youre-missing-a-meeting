@@ -20,6 +20,10 @@ type CalendarConfig struct {
 	// OnlyAccepted reminds only for meetings the owner has accepted. Off by
 	// default: invitations not yet answered are reminded too.
 	OnlyAccepted bool
+	// MyEmail is the address whose answers to invitations count, for
+	// OnlyAccepted and for skipping declined meetings. Empty uses the address
+	// the feed is named after, as Google's primary calendar feeds are.
+	MyEmail string
 	// Muted calendars send no desktop or webhook alerts; their meetings
 	// still show in the tray.
 	Muted bool

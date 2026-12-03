@@ -65,6 +65,32 @@ type Meeting struct {
 	// occurrence tells occurrences of one recurring event apart; see
 	// occurrence_id.
 	occurrence string
+	// attendance is each attendee's answer, keyed by lowercased address.
+	attendance map[string]Response
+}
+
+// ResponseFor is the answer email gave to the invitation. With email "" it is
+// Response, the answer of the owner the feed is named after (Google names a
+// primary calendar's feed after its address). The organizer has accepted,
+// and an address the meeting does not list gave no answer.
+func (m Meeting) ResponseFor(email string) Response {
+	addr := mail_address(email)
+	if addr == "" {
+		return m.Response
+	}
+	if mail_address(m.Organizer) == addr {
+		return ResponseAccepted
+	}
+	response, ok := m.attendance[addr]
+	if !ok {
+		return ResponseUnknown
+	}
+	return response
+}
+
+// Declined reports whether email declined the meeting; see ResponseFor.
+func (m Meeting) Declined(email string) bool {
+	return m.ResponseFor(email) == ResponseDeclined
 }
 
 // MatchID identifies a meeting across fetches: UID plus RECURRENCE-ID (or the
@@ -81,7 +107,12 @@ func (m Meeting) MatchID() string {
 // names no response counts as accepted unless Outlook marks the meeting
 // tentative, which is how it publishes an invitation not yet accepted.
 func (m Meeting) IsAccepted() bool {
-	switch m.Response {
+	return m.accepted(m.Response)
+}
+
+// accepted applies IsAccepted's rule to the given response.
+func (m Meeting) accepted(response Response) bool {
+	switch response {
 	case ResponseAccepted:
 		return true
 	case ResponseUnknown:

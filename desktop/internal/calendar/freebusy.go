@@ -148,7 +148,7 @@ func follows_back_to_back(m Meeting, all []Meeting, cal config.CalendarConfig) b
 		if o.CalendarIdx != m.CalendarIdx || !o.IsFreeBusy || o.Key() == m.Key() {
 			continue
 		}
-		if o.End.Equal(m.Start) && is_remindable(o, cal) {
+		if o.End.Equal(m.Start) && IsRemindable(o, cal) {
 			return true
 		}
 	}

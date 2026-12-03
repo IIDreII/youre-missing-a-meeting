@@ -198,7 +198,7 @@ func SaveSettings(ef *EnvFile, s Settings, path string) error {
 type calendar_env_keys struct {
 	url, name, reminder, skip_free, skip_all_day, muted, bearer, username, password string
 	free_busy, free_busy_include_away, free_busy_first_only, labels                 string
-	change_alerts, only_accepted                                                    string
+	change_alerts, only_accepted, my_email                                          string
 }
 
 // calendar_keys returns the keys for calendar n (1-indexed). The first
@@ -222,6 +222,7 @@ func calendar_keys(n int) calendar_env_keys {
 			labels:                 "OUTLOOK_ALERTS_CALENDAR_LABELS",
 			change_alerts:          "OUTLOOK_ALERTS_CALENDAR_CHANGE_ALERTS",
 			only_accepted:          "OUTLOOK_ALERTS_CALENDAR_ONLY_ACCEPTED",
+			my_email:               "OUTLOOK_ALERTS_CALENDAR_MY_EMAIL",
 		}
 	}
 	p := fmt.Sprintf("OUTLOOK_ALERTS_CALENDAR_%d_", n)
@@ -242,6 +243,7 @@ func calendar_keys(n int) calendar_env_keys {
 		labels:                 p + "LABELS",
 		change_alerts:          p + "CHANGE_ALERTS",
 		only_accepted:          p + "ONLY_ACCEPTED",
+		my_email:               p + "MY_EMAIL",
 	}
 }
 
@@ -249,7 +251,7 @@ func (k calendar_env_keys) all() []string {
 	return []string{
 		k.url, k.name, k.reminder, k.skip_free, k.skip_all_day, k.muted, k.bearer, k.username, k.password,
 		k.free_busy, k.free_busy_include_away, k.free_busy_first_only, k.labels, k.change_alerts,
-		k.only_accepted,
+		k.only_accepted, k.my_email,
 	}
 }
 
@@ -268,6 +270,7 @@ func settingsFromEnv(ef *EnvFile) Settings {
 			SkipFree:     parseBool(ef.get(k.skip_free)),
 			SkipAllDay:   parseBool(ef.get(k.skip_all_day)),
 			OnlyAccepted: parseBool(ef.get(k.only_accepted)),
+			MyEmail:      strings.TrimSpace(ef.get(k.my_email)),
 			Muted:        parseBool(ef.get(k.muted)),
 			BearerToken:  ef.get(k.bearer),
 			Username:     ef.get(k.username),
@@ -370,6 +373,7 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 		setOrDelete(k.skip_free, formatBool(c.SkipFree))
 		setOrDelete(k.skip_all_day, formatBool(c.SkipAllDay))
 		setOrDelete(k.only_accepted, format_optional_bool(c.OnlyAccepted))
+		setOrDelete(k.my_email, c.MyEmail)
 		setOrDelete(k.muted, formatBool(c.Muted))
 		setOrDelete(k.bearer, c.BearerToken)
 		setOrDelete(k.username, c.Username)

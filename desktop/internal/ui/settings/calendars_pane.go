@@ -141,6 +141,7 @@ func (s *state) calendar_editor(i int) fyne.CanvasObject {
 		cal.OnlyAccepted = !v
 		s.changed()
 	})
+	my_email := s.my_email_field(i)
 	change_alerts := captioned_switch_row(change_alerts_label, change_alerts_caption, !cal.NoChangeAlerts, func(v bool) {
 		cal.NoChangeAlerts = !v
 		s.changed()
@@ -170,8 +171,22 @@ func (s *state) calendar_editor(i int) fyne.CanvasObject {
 
 	return w.Inset(w.NewVStack(12,
 		url_field.box, name_field.box, reminders.box,
-		skip_free, skip_all_day, unaccepted, change_alerts, free_busy, signin.box, footer,
+		skip_free, skip_all_day, unaccepted, my_email, change_alerts, free_busy, signin.box, footer,
 	), 4, 12, 14, 12)
+}
+
+// my_email_field is the address whose answers to invitations count. Left
+// blank, the feed's own address is used, which Google's primary calendar
+// feeds carry.
+func (s *state) my_email_field(i int) fyne.CanvasObject {
+	cal := &s.cfg.Calendars[i]
+	email := new_entry(cal.MyEmail, "you@example.com", false, func(v string) {
+		cal.MyEmail = strings.TrimSpace(v)
+		s.changed()
+	})
+	hint := w.NewStyledText("Whose replies count. Blank uses the address the feed is named after", theme.TextCaption, theme.ColorFg3)
+	hint.Ellipsis = true
+	return new_field("My email", w.NewVStack(5, email, hint)).box
 }
 
 // reminder_chips shows the preset minutes plus any custom ones, and a chip

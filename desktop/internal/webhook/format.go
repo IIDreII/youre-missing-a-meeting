@@ -13,8 +13,23 @@ import (
 // reminder, or a calendar change when Change is set.
 type Payload struct {
 	Reminder calendar.Reminder
-	Change   *calendar.Change
-	Now      time.Time
+	// Group, when it holds two or more reminders, announces meetings that
+	// start together in one chat or ntfy message instead of Reminder. The
+	// JSON format ignores it: send one JSON payload per reminder.
+	Group  []calendar.Reminder
+	Change *calendar.Change
+	Now    time.Time
+}
+
+func (p Payload) is_group() bool {
+	return len(p.Group) > 1
+}
+
+func (p Payload) alert() calendar.Alert {
+	if p.is_group() {
+		return calendar.Alert{Reminders: p.Group}
+	}
+	return calendar.Alert{Reminders: []calendar.Reminder{p.Reminder}}
 }
 
 // change_title is the headline of a change alert.
@@ -50,8 +65,18 @@ func formatGenericJSON(p Payload) ([]byte, error) {
 		"minutes_before":      p.Reminder.MinutesBefore,
 		"minutes_until_start": int(m.Start.Sub(p.Now).Round(time.Minute) / time.Minute),
 		"free_busy":           m.IsFreeBusy,
+		"overlaps":            overlap_names(p.Reminder.Overlaps),
 	}
 	return json.Marshal(body)
+}
+
+// overlap_names lists the titles of the overlapping meetings; never null.
+func overlap_names(overlaps []calendar.Meeting) []string {
+	out := make([]string, 0, len(overlaps))
+	for _, o := range overlaps {
+		out = append(out, o.Summary)
+	}
+	return out
 }
 
 func formatDiscord(p Payload) ([]byte, error) {
@@ -69,14 +94,24 @@ func formatSlack(p Payload) ([]byte, error) {
 }
 
 func buildMessage(p Payload) string {
+	if p.is_group() {
+		return build_group_message(p)
+	}
 	m := p.Reminder.Meeting
 	if m.IsFreeBusy {
 		// The block's name is already in the title.
-		return fmt.Sprintf("%s (%s)", p.Reminder.Title(p.Now), calendar.TimeRange(m))
+		msg := fmt.Sprintf("%s (%s)", p.Reminder.Title(p.Now), calendar.TimeRange(m))
+		if note := p.Reminder.OverlapNote(); note != "" {
+			msg += "\n" + note
+		}
+		return msg
 	}
 	msg := fmt.Sprintf("%s: **%s**", p.Reminder.Title(p.Now), m.Summary)
 	if !m.Start.IsZero() {
 		msg += fmt.Sprintf(" at %s", m.Start.Format("3:04 PM"))
+	}
+	if note := p.Reminder.OverlapNote(); note != "" {
+		msg += "\n" + note
 	}
 	if m.JoinURL != "" {
 		msg += fmt.Sprintf("\n%s", m.JoinURL)
@@ -86,12 +121,31 @@ func buildMessage(p Payload) string {
 	return msg
 }
 
+// build_group_message announces meetings that start together: the shared
+// headline, then one line per meeting with its join link when it has one.
+func build_group_message(p Payload) string {
+	a := p.alert()
+	msg := a.Title(p.Now)
+	if start := p.Group[0].Meeting.Start; !start.IsZero() {
+		msg += fmt.Sprintf(" at %s", start.Format("3:04 PM"))
+	}
+	for _, r := range p.Group {
+		line := fmt.Sprintf("\n• **%s**", r.Meeting.Summary)
+		if r.Meeting.JoinURL != "" {
+			line += " " + r.Meeting.JoinURL
+		}
+		msg += line
+	}
+	return msg
+}
+
 // formatNtfy produces a JSON body compatible with ntfy.sh topics.
 // The webhook URL should be the ntfy topic URL (e.g. https://ntfy.sh/my-alerts).
 func formatNtfy(p Payload) ([]byte, error) {
+	a := p.alert()
 	body := map[string]any{
-		"title":    p.Reminder.Title(p.Now),
-		"message":  p.Reminder.Body(),
+		"title":    a.Title(p.Now),
+		"message":  a.Body(),
 		"priority": 4,
 		"tags":     []string{"calendar"},
 	}
