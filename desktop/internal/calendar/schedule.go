@@ -22,6 +22,10 @@ type Reminder struct {
 	// also due. They are covered by this one and must be marked sent with it,
 	// or they would fire one after another on the following checks.
 	Superseded []int
+	// Overlaps lists the other meetings that clash with this one and would
+	// themselves be reminded (declined, free or all-day ones are left out
+	// when their calendar skips them), so the alert can warn of the clash.
+	Overlaps []Meeting
 }
 
 // Title is the notification headline, phrased from how far away the meeting
@@ -54,12 +58,30 @@ func (r Reminder) Title(now time.Time) string {
 }
 
 // Body is the notification text under the title: the meeting's title, or for
-// a free/busy block (whose name is already in the title) its time range.
+// a free/busy block (whose name is already in the title) its time range,
+// followed by a line naming any meeting it overlaps.
 func (r Reminder) Body() string {
+	body := r.Meeting.Summary
 	if r.Meeting.IsFreeBusy {
-		return TimeRange(r.Meeting)
+		body = TimeRange(r.Meeting)
 	}
-	return r.Meeting.Summary
+	if note := r.OverlapNote(); note != "" {
+		body += "\n" + note
+	}
+	return body
+}
+
+// OverlapNote is "Overlaps Cabal Leads" (or "... and 2 more"), or "" when
+// the meeting clashes with nothing.
+func (r Reminder) OverlapNote() string {
+	if len(r.Overlaps) == 0 {
+		return ""
+	}
+	note := "Overlaps " + r.Overlaps[0].Summary
+	if len(r.Overlaps) > 1 {
+		note += fmt.Sprintf(" and %d more", len(r.Overlaps)-1)
+	}
+	return note
 }
 
 // MinutesUntil returns the time from now until start rounded to the nearest
@@ -78,7 +100,9 @@ func MinutesUntil(start, now time.Time) int {
 //   - When several reminders for the same meeting are due in the same check,
 //     only the most urgent one (smallest MinutesBefore) is returned; the rest
 //     are reported in Reminder.Superseded.
-//   - A skipFree / skipAllDay filter is applied per calendar settings.
+//   - The skip-free, skip-all-day and skip-declined filters are applied per
+//     calendar settings.
+//   - Each reminder lists the remindable meetings its meeting overlaps.
 //   - On a free/busy calendar with FirstOfBackToBack set, a block that starts
 //     exactly when another one ends is not reminded.
 //
@@ -103,7 +127,7 @@ func PendingReminders(
 
 		calCfg := calendarConfig(settings, m.CalendarIdx)
 
-		if !is_remindable(m, calCfg) {
+		if !IsRemindable(m, calCfg) {
 			continue
 		}
 		if m.IsFreeBusy && calCfg.FirstOfBackToBack && follows_back_to_back(m, meetings, calCfg) {
@@ -136,6 +160,7 @@ func PendingReminders(
 			MinutesBefore: mins,
 			FireAt:        m.Start.Add(-time.Duration(mins) * time.Minute),
 			Superseded:    dueMinutes[1:],
+			Overlaps:      remindable_overlaps(m, meetings, settings),
 		})
 	}
 
@@ -159,12 +184,28 @@ func NextCheckTime(meetings []Meeting, now time.Time, settings config.Settings) 
 	return next
 }
 
-// is_remindable applies the per-calendar skip-free and skip-all-day filters.
-func is_remindable(m Meeting, cal config.CalendarConfig) bool {
+// IsRemindable applies the per-calendar skip-free, skip-all-day and
+// skip-declined filters.
+func IsRemindable(m Meeting, cal config.CalendarConfig) bool {
 	if cal.SkipFree && m.ShowAs == ShowAsFree {
 		return false
 	}
-	return !cal.SkipAllDay || !m.IsAllDay
+	if cal.SkipAllDay && m.IsAllDay {
+		return false
+	}
+	return !cal.SkipDeclined || !m.Declined(cal.MyEmail)
+}
+
+// remindable_overlaps returns the meetings that overlap m and pass their own
+// calendar's filters: a meeting you declined is not a clash.
+func remindable_overlaps(m Meeting, all []Meeting, settings config.Settings) []Meeting {
+	var out []Meeting
+	for _, o := range Overlapping(m, all) {
+		if IsRemindable(o, calendarConfig(settings, o.CalendarIdx)) {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 func calendarConfig(s config.Settings, idx int) config.CalendarConfig {

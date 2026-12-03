@@ -125,3 +125,42 @@ func intSliceEq(a, b []int) bool {
 	}
 	return true
 }
+
+func TestSkipDeclinedRoundTrip(t *testing.T) {
+	s := DefaultSettings()
+	s.Calendars = []CalendarConfig{
+		{URL: "https://a/cal.ics", ReminderMinutes: []int{5}, SkipDeclined: true, MyEmail: "me@example.com"},
+		{URL: "https://b/cal.ics", ReminderMinutes: []int{5}, SkipDeclined: true},
+		{URL: "https://c/cal.ics", ReminderMinutes: []int{5}},
+	}
+	var buf bytes.Buffer
+	if err := SaveSettingsToWriter(NewEnvFile(), s, &buf); err != nil {
+		t.Fatal(err)
+	}
+	text := buf.String()
+	for _, want := range []string{
+		"OUTLOOK_ALERTS_SKIP_DECLINED=true",
+		"OUTLOOK_ALERTS_CALENDAR_MY_EMAIL=me@example.com",
+		"OUTLOOK_ALERTS_CALENDAR_2_SKIP_DECLINED=true",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("saved file lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "CALENDAR_3_SKIP_DECLINED") || strings.Contains(text, "CALENDAR_2_MY_EMAIL") {
+		t.Errorf("unset options must not add lines:\n%s", text)
+	}
+	_, got, err := LoadSettingsFromReader(strings.NewReader(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Calendars[0].SkipDeclined || got.Calendars[0].MyEmail != "me@example.com" {
+		t.Errorf("calendar 1 = %+v", got.Calendars[0])
+	}
+	if !got.Calendars[1].SkipDeclined || got.Calendars[1].MyEmail != "" {
+		t.Errorf("calendar 2 = %+v", got.Calendars[1])
+	}
+	if got.Calendars[2].SkipDeclined {
+		t.Errorf("calendar 3 = %+v", got.Calendars[2])
+	}
+}

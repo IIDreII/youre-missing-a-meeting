@@ -32,6 +32,9 @@ type rawEvent struct {
 	original_start time.Time
 	sequence       int
 	description    string
+	// attendance maps each attendee's lowercased address to their PARTSTAT
+	// (ACCEPTED, DECLINED, NEEDS-ACTION, ...).
+	attendance map[string]string
 }
 
 // Parse converts raw .ics bytes into a list of Meetings.
@@ -41,6 +44,8 @@ func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse ics: %w", err)
 	}
+
+	feed_owner := feed_owner_address(cal)
 
 	// Collect VTIMEZONE definitions from the feed.
 	vtimezones := map[string]*time.Location{}
@@ -86,6 +91,8 @@ func Parse(data []byte, calendarIdx int) ([]Meeting, error) {
 
 			is_placeholder: is_placeholder_event(re),
 			occurrence:     occurrence_id(re),
+			attendance:     re.attendance,
+			feed_owner:     feed_owner,
 		})
 	}
 	sort.SliceStable(meetings, func(i, j int) bool {
@@ -165,6 +172,7 @@ func parseVEvent(ev *ics.VEvent, vtimezones map[string]*time.Location) (rawEvent
 
 	re.status = parseStatus(ev)
 	re.showAs = parseShowAs(ev)
+	re.attendance = parse_attendance(ev)
 
 	if p := ev.GetProperty(ics.ComponentPropertyRrule); p != nil {
 		re.rrule = p.Value
@@ -254,6 +262,54 @@ func parseStatus(ev *ics.VEvent) MeetingStatus {
 	default:
 		return StatusConfirmed
 	}
+}
+
+// parse_attendance reads each ATTENDEE's PARTSTAT. An attendee without one
+// has not answered (RFC 5545 defaults it to NEEDS-ACTION).
+func parse_attendance(ev *ics.VEvent) map[string]string {
+	var out map[string]string
+	for _, p := range ev.Properties {
+		if !strings.EqualFold(p.IANAToken, string(ics.ComponentPropertyAttendee)) {
+			continue
+		}
+		addr := normalize_address(p.Value)
+		if addr == "" {
+			continue
+		}
+		stat := "NEEDS-ACTION"
+		if vals, ok := p.ICalParameters["PARTSTAT"]; ok && len(vals) > 0 {
+			stat = strings.ToUpper(strings.Trim(vals[0], `"`))
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[addr] = stat
+	}
+	return out
+}
+
+// normalize_address turns "mailto:Sam@Example.com" into "sam@example.com".
+func normalize_address(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) >= 7 && strings.EqualFold(v[:7], "mailto:") {
+		v = v[7:]
+	}
+	return strings.ToLower(strings.TrimSpace(v))
+}
+
+// feed_owner_address returns the address in the feed's X-WR-CALNAME when it
+// is one, as Google names a person's primary calendar after their address.
+func feed_owner_address(cal *ics.Calendar) string {
+	for _, p := range cal.CalendarProperties {
+		if !strings.EqualFold(p.IANAToken, "X-WR-CALNAME") {
+			continue
+		}
+		addr := normalize_address(p.Value)
+		if strings.Contains(addr, "@") && !strings.ContainsAny(addr, " \t") {
+			return addr
+		}
+	}
+	return ""
 }
 
 func parseShowAs(ev *ics.VEvent) ShowAs {

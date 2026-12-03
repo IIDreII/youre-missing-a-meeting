@@ -49,6 +49,25 @@ type Meeting struct {
 	// occurrence tells occurrences of one recurring event apart; see
 	// occurrence_id.
 	occurrence string
+	// attendance is each attendee's PARTSTAT, keyed by lowercased address.
+	attendance map[string]string
+	// feed_owner is the address the feed is named after, or "".
+	feed_owner string
+}
+
+// Declined reports whether the given attendee declined the meeting. With
+// email "" it asks about the feed's owner, when the feed names one (Google
+// names a primary calendar's feed after its address). A meeting that does
+// not list the attendee, or a feed with no attendees, is never declined.
+func (m Meeting) Declined(email string) bool {
+	addr := normalize_address(email)
+	if addr == "" {
+		addr = m.feed_owner
+	}
+	if addr == "" {
+		return false
+	}
+	return m.attendance[addr] == "DECLINED"
 }
 
 // MatchID identifies a meeting across fetches: UID plus RECURRENCE-ID (or the

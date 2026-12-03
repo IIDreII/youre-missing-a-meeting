@@ -17,6 +17,11 @@ type CalendarConfig struct {
 	ReminderMinutes []int // e.g. [15, 5, 1]; fires this many minutes before start
 	SkipFree        bool  // skip TRANSP:TRANSPARENT events
 	SkipAllDay      bool  // skip all-day events
+	// SkipDeclined skips meetings that MyEmail declined. With MyEmail empty
+	// it uses the address the feed is named after (Google's primary
+	// calendar feeds are); a feed that lists no attendees is unaffected.
+	SkipDeclined bool
+	MyEmail      string
 	// Muted calendars send no desktop or webhook alerts; their meetings
 	// still show in the tray.
 	Muted bool
