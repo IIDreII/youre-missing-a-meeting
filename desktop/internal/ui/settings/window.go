@@ -103,7 +103,7 @@ func ShowWithExtras(a fyne.App, cfg config.Settings, on_save OnSaveFunc, extras 
 		pane_general:   s.build_general_pane,
 		pane_webhooks:  s.build_webhooks_pane,
 	}
-	s.pane_host = container.NewStack()
+	s.pane_host = w.Relayout()
 	win.SetContent(container.NewBorder(nil, nil, s.build_sidebar(indicator), nil, s.pane_host))
 	s.show_pane(pane_calendars)
 	win.Show()

@@ -17,6 +17,14 @@ import (
 	w "github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/widgets"
 )
 
+// change_alerts_label and change_alerts_caption name the per-calendar change
+// alerts switch, matching "Change alerts" in the Alerts pane. They are kept
+// short enough to fit left of the switch at the default window width.
+const (
+	change_alerts_label   = "Change alerts"
+	change_alerts_caption = "Added, moved or cancelled meetings"
+)
+
 // preset_reminders are the reminder chips every calendar shows.
 var preset_reminders = []int{0, 1, 5, 10, 15, 30}
 
@@ -129,7 +137,7 @@ func (s *state) calendar_editor(i int) fyne.CanvasObject {
 		cal.SkipAllDay = v
 		s.changed()
 	})
-	change_alerts := switch_row("Alert me when meetings are added, moved or cancelled", !cal.NoChangeAlerts, func(v bool) {
+	change_alerts := captioned_switch_row(change_alerts_label, change_alerts_caption, !cal.NoChangeAlerts, func(v bool) {
 		cal.NoChangeAlerts = !v
 		s.changed()
 	})
