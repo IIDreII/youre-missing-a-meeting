@@ -344,6 +344,12 @@ func TestPopover_StatusAndUpdate(t *testing.T) {
 	if h.extras.update != 1 {
 		t.Error("update link")
 	}
+	h.p.opts.UpdateReady = func() bool { return true }
+	h.p.Update()
+	h.button("Update ready to install: v9.9.9").Tapped(nil)
+	if h.extras.update != 2 {
+		t.Error("ready link")
+	}
 	settings := find[*w.IconButton](h)[1]
 	settings.Tapped(nil)
 	if h.extras.settings != 1 {

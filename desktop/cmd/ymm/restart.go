@@ -18,6 +18,8 @@ const engine_restart_delay = 2 * time.Second
 func engine_settings_changed(old, next config.Settings) bool {
 	old.StartAtLogin = false
 	next.StartAtLogin = false
+	old.AutoDownloadUpdates = false
+	next.AutoDownloadUpdates = false
 	return !reflect.DeepEqual(old, next)
 }
 

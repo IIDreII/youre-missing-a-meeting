@@ -45,6 +45,9 @@ type Options struct {
 	Calendars func() []config.CalendarConfig
 	// OnMute mutes or unmutes a calendar (0-indexed) and persists it.
 	OnMute func(cal_idx int, muted bool)
+	// OnUpdate handles a click on the popover's update link; nil opens the
+	// releases page.
+	OnUpdate func()
 }
 
 // Manager owns the system-tray icon, its right-click menu and the popover
@@ -60,6 +63,8 @@ type Manager struct {
 	last_alert_at  time.Time
 	icon_shown     icon_state // which icon the tray currently shows
 	update_version string     // non-empty when a newer release is available
+	update_ready   bool       // the newer release is downloaded
+
 	// menu_paused is the pause state the native menu was built for; the menu
 	// is only rebuilt when it changes. Touched only on the Fyne goroutine.
 	menu_built  bool
@@ -150,7 +155,19 @@ func (m *Manager) popover_options() popover.Options {
 			defer m.mu.Unlock()
 			return m.update_version
 		},
-		OnUpdate: func() { open_url(m.fyneApp, releases_url) },
+		UpdateReady: func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.update_ready
+		},
+		OnUpdate: func() {
+			m.hide_popover()
+			if m.opts.OnUpdate != nil {
+				m.opts.OnUpdate()
+				return
+			}
+			open_url(m.fyneApp, releases_url)
+		},
 		Prefs:    m.fyneApp.Preferences(),
 		OnLayout: m.fit_popover,
 	}
@@ -268,10 +285,20 @@ func (m *Manager) SetAlerted() {
 // SetUpdateAvailable stores a newer release version string and refreshes so
 // the popover shows an "Update available" link.
 func (m *Manager) SetUpdateAvailable(version string) {
+	m.SetUpdate(version, false)
+}
+
+// SetUpdate stores the newer release ("" for none) and whether it is
+// downloaded and ready to install, and refreshes the popover.
+func (m *Manager) SetUpdate(version string, ready bool) {
 	m.mu.Lock()
+	changed := m.update_version != version || m.update_ready != ready
 	m.update_version = version
+	m.update_ready = ready
 	m.mu.Unlock()
-	m.refresh()
+	if changed {
+		m.refresh()
+	}
 }
 
 // refresh rebuilds the icon, menu and popover. It is called from the engine,

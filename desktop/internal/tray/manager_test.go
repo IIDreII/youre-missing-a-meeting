@@ -170,6 +170,20 @@ func TestManager_PopoverCallbacks(t *testing.T) {
 		t.Error("update version not shared with the popover")
 	}
 	m.popover_options().OnUpdate()
+	if m.popover_options().UpdateReady() {
+		t.Error("an available update is not ready yet")
+	}
+	m.SetUpdate("v1.2.3", true)
+	if !m.popover_options().UpdateReady() {
+		t.Error("ready flag not shared with the popover")
+	}
+	m.SetUpdate("v1.2.3", true) // unchanged: no refresh needed
+	updates := 0
+	m.opts.OnUpdate = func() { updates++ }
+	m.popover_options().OnUpdate()
+	if updates != 1 {
+		t.Error("OnUpdate should be forwarded to the app")
+	}
 
 	bare := New(new_fake(t), idle_engine(t), Options{})
 	bare.popover_options().OnMute(0, true) // nil callback

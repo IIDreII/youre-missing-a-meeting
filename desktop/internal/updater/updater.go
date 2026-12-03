@@ -1,7 +1,10 @@
-// Package updater checks the GitHub releases API for newer versions of ymm.
+// Package updater checks the GitHub releases API for newer versions of ymm,
+// downloads the release for the running platform, verifies it against the
+// published SHA-256 and installs it.
 package updater
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,38 +17,81 @@ import (
 // releasesAPI is the GitHub releases endpoint. Tests override this to use a local server.
 var releasesAPI = "https://api.github.com/repos/dirtybirthdaycake/youre-missing-a-meeting/releases/latest"
 
+// ReleasesPage is where people can download a release by hand.
+const ReleasesPage = "https://github.com/dirtybirthdaycake/youre-missing-a-meeting/releases/latest"
+
+// Asset is one downloadable file of a release.
+type Asset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+	Size int64  `json:"size"`
+}
+
+// Release is the part of a GitHub release the updater uses.
+type Release struct {
+	Tag    string  `json:"tag_name"`
+	URL    string  `json:"html_url"`
+	Assets []Asset `json:"assets"`
+}
+
+// asset_named returns the asset called name.
+func (r Release) asset_named(name string) (Asset, bool) {
+	for _, a := range r.Assets {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return Asset{}, false
+}
+
+// http_client is shared by every request the updater makes. Downloads set
+// their own deadline through the context.
+var http_client = &http.Client{Timeout: 10 * time.Minute}
+
 // LatestTag fetches the latest release tag (e.g. "v1.2.3") from GitHub.
-// Returns an empty string on any error so callers can treat it as "no update".
 func LatestTag() (string, error) {
 	return latestTagFromURL(releasesAPI)
 }
 
 func latestTagFromURL(api_url string) (string, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequest(http.MethodGet, api_url, nil)
+	rel, err := fetch_release(context.Background(), api_url)
 	if err != nil {
 		return "", err
+	}
+	return rel.Tag, nil
+}
+
+// LatestRelease fetches the latest published release. GitHub leaves drafts
+// and pre-releases out of this endpoint.
+func LatestRelease(ctx context.Context) (Release, error) {
+	return fetch_release(ctx, releasesAPI)
+}
+
+func fetch_release(ctx context.Context, api_url string) (Release, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api_url, nil)
+	if err != nil {
+		return Release{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "ymm-updater")
 
-	resp, err := client.Do(req)
+	resp, err := http_client.Do(req)
 	if err != nil {
-		return "", err
+		return Release{}, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("github API: HTTP %d", resp.StatusCode)
+		return Release{}, fmt.Errorf("github API: HTTP %d", resp.StatusCode)
 	}
 
-	var body struct {
-		TagName string `json:"tag_name"`
+	var rel Release
+	if err = json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return Release{}, err
 	}
-	if err = json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return "", err
-	}
-	return body.TagName, nil
+	return rel, nil
 }
 
 // IsNewer reports whether latest is a strictly newer semantic version than

@@ -347,6 +347,10 @@ func settingsFromEnv(ef *EnvFile) Settings {
 		}
 	}
 	s.ChangeAlertDetails = parseBool(ef.get("OUTLOOK_ALERTS_CHANGE_ALERT_DETAILS"))
+	if v := ef.get("OUTLOOK_ALERTS_UPDATE_CHECK"); v != "" {
+		s.AutoCheckUpdates = parseBool(v)
+	}
+	s.AutoDownloadUpdates = parseBool(ef.get("OUTLOOK_ALERTS_UPDATE_AUTO_DOWNLOAD"))
 	return s
 }
 
@@ -431,6 +435,13 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 	}
 	setOrDelete("OUTLOOK_ALERTS_CHANGE_WINDOW_HOURS", change_window)
 	setOrDelete("OUTLOOK_ALERTS_CHANGE_ALERT_DETAILS", format_optional_bool(s.ChangeAlertDetails))
+	// Update checks are on unless turned off, so only "false" is written.
+	update_check := ""
+	if !s.AutoCheckUpdates {
+		update_check = "false"
+	}
+	setOrDelete("OUTLOOK_ALERTS_UPDATE_CHECK", update_check)
+	setOrDelete("OUTLOOK_ALERTS_UPDATE_AUTO_DOWNLOAD", format_optional_bool(s.AutoDownloadUpdates))
 }
 
 // ---- parse helpers ----

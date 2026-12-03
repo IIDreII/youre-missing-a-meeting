@@ -66,6 +66,11 @@ type Settings struct {
 	ChangeWindowHours int
 	// ChangeAlertDetails also alerts on renames and location changes.
 	ChangeAlertDetails bool
+	// AutoCheckUpdates checks for a newer release once a day; default on.
+	AutoCheckUpdates bool
+	// AutoDownloadUpdates downloads a found update in the background and
+	// then asks before installing it; default off.
+	AutoDownloadUpdates bool
 }
 
 // DefaultChangeWindowHours is used when ChangeWindowHours is not set.
@@ -79,5 +84,6 @@ func DefaultSettings() Settings {
 		DesktopNotifications: true,
 		DailyAgendaTime:      "08:00",
 		ChangeWindowHours:    DefaultChangeWindowHours,
+		AutoCheckUpdates:     true,
 	}
 }
