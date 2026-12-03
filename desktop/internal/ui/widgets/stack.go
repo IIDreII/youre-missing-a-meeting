@@ -175,9 +175,14 @@ func Inset(obj fyne.CanvasObject, t, r, b, l float32) *fyne.Container {
 	return container.New(inset{t, r, b, l}, obj)
 }
 
-type flow struct{ gap, width_hint float32 }
+// flow remembers the width it was last laid out at, because a Fyne layout is
+// asked for its minimum size without being told the width it will get.
+type flow struct {
+	gap, width_hint float32
+	width           float32
+}
 
-func (f flow) rows(objs []fyne.CanvasObject, width float32) float32 {
+func (f *flow) rows(objs []fyne.CanvasObject, width float32) float32 {
 	x, y, row_h := float32(0), float32(0), float32(0)
 	for _, o := range objs {
 		if !o.Visible() {
@@ -196,19 +201,24 @@ func (f flow) rows(objs []fyne.CanvasObject, width float32) float32 {
 	return y + row_h
 }
 
-func (f flow) MinSize(objs []fyne.CanvasObject) fyne.Size {
+func (f *flow) MinSize(objs []fyne.CanvasObject) fyne.Size {
 	w := float32(0)
 	for _, o := range objs {
 		if o.Visible() && o.MinSize().Width > w {
 			w = o.MinSize().Width
 		}
 	}
-	// The height depends on the width we end up with, which a Fyne layout
-	// cannot know when asked for its minimum, so it assumes width_hint.
-	return fyne.NewSize(w, f.rows(objs, f.width_hint))
+	// The height depends on the width: the last one laid out at, or
+	// width_hint before the first layout.
+	width := f.width_hint
+	if f.width > 0 {
+		width = f.width
+	}
+	return fyne.NewSize(w, f.rows(objs, width))
 }
 
-func (f flow) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+func (f *flow) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	f.width = size.Width
 	x, y, row_h := float32(0), float32(0), float32(0)
 	for _, o := range objs {
 		if !o.Visible() {
@@ -229,8 +239,49 @@ func (f flow) Layout(objs []fyne.CanvasObject, size fyne.Size) {
 }
 
 // NewFlow lays children left to right and wraps to new rows, like inline
-// chips. Its minimum height is computed for a width of width_hint, the width
-// it will be given in its fixed-width window.
+// chips. Its minimum height is for the width it was last laid out at
+// (width_hint until then), so after a resize its parents need a second
+// layout pass to pick up the new height; see Relayout.
 func NewFlow(gap, width_hint float32, objs ...fyne.CanvasObject) *fyne.Container {
-	return container.New(flow{gap: gap, width_hint: width_hint}, objs...)
+	return container.New(&flow{gap: gap, width_hint: width_hint}, objs...)
+}
+
+// relayout lays out its one child at its full size, then once more if that
+// pass changed the child's minimum size (a Flow inside it learning its real
+// width). obj is refreshed for the second pass so containers it holds,
+// such as a scroll, re-measure their content.
+type relayout struct{}
+
+func (relayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
+	if len(objs) == 0 {
+		return fyne.NewSize(0, 0)
+	}
+	return objs[0].MinSize()
+}
+
+func (relayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objs {
+		before := content_min(o)
+		o.Resize(size)
+		o.Move(fyne.NewPos(0, 0))
+		if content_min(o) != before {
+			o.Refresh()
+		}
+	}
+}
+
+// content_min is the minimum size of what obj shows, looking through a
+// scroll container (whose own minimum ignores its content).
+func content_min(obj fyne.CanvasObject) fyne.Size {
+	if s, ok := obj.(*container.Scroll); ok && s.Content != nil {
+		return s.Content.MinSize()
+	}
+	return obj.MinSize()
+}
+
+// Relayout holds a pane (typically a scroll) at full size and lays it out
+// twice when a resize changes how its Flows wrap, so they never keep the
+// height of a narrower or wider layout.
+func Relayout(objs ...fyne.CanvasObject) *fyne.Container {
+	return container.New(relayout{}, objs...)
 }

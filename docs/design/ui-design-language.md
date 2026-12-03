@@ -207,7 +207,7 @@ Caption-size text placed next to the control that produced it. Used instead of i
 **Calendars pane**
 - Header "Calendars" + secondary "+ Add".
 - List group of expandable rows: dot, name, subtitle `masked URL · 15, 5, 0 min` (or `Muted · …`).
-- Edit area: Feed URL (mono), Name, "Remind me before" chips (0, 1, 5, 10, 15, 30 plus chip input), switches "Skip meetings marked Free" and "Skip all-day events", "Sign-in (optional)" with bearer token and username/password, footer with "Test feed" + inline result and a "Remove" danger link.
+- Edit area: Feed URL (mono), Name, "Remind me before" chips (0, 1, 5, 10, 15, 30 plus chip input), switches "Skip meetings marked Free", "Skip all-day events" and "Change alerts" (caption "Added, moved or cancelled meetings"; switch labels and captions truncate rather than run under the switch), "Sign-in (optional)" with bearer token and username/password, footer with "Test feed" + inline result and a "Remove" danger link.
 - Empty state: "Add an iCal or WebCal link to start getting reminders." with the Add button.
 
 **Alerts pane**
