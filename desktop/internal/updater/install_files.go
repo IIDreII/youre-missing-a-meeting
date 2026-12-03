@@ -88,8 +88,9 @@ func extract_tar_gz(archive, dest string) error {
 				return errors.New("update archive is too large")
 			}
 		case tar.TypeSymlink:
-			// Only relative links that stay inside the archive.
-			if filepath.IsAbs(hdr.Linkname) {
+			// Only relative links that stay inside the archive. A leading
+			// slash is checked too: Windows does not treat "/etc" as absolute.
+			if filepath.IsAbs(hdr.Linkname) || strings.HasPrefix(hdr.Linkname, "/") || strings.HasPrefix(hdr.Linkname, `\`) {
 				return fmt.Errorf("update archive has an absolute link %q", hdr.Name)
 			}
 			if _, err = inside(root, filepath.Join(filepath.Dir(hdr.Name), hdr.Linkname)); err != nil {

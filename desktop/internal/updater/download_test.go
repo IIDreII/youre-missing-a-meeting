@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -178,6 +179,7 @@ func TestExtract_RefusesEscapes(t *testing.T) {
 	for _, entries := range []map[string]string{
 		{"../evil": "x"},
 		{"link": "->/etc/passwd"},
+		{"link": `->\Windows\System32`},
 		{"link": "->../../outside"},
 	} {
 		if err := extract_tar_gz(tar_gz(t, entries), t.TempDir()); err == nil {
@@ -206,7 +208,8 @@ func TestReplaceBinary(t *testing.T) {
 	}
 	got, _ := os.ReadFile(exe)
 	info, _ := os.Stat(exe)
-	if string(got) != "new" || info.Mode().Perm()&0o100 == 0 {
+	// Windows has no execute bit to check.
+	if string(got) != "new" || (runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0) {
 		t.Errorf("binary = %q mode %v", got, info.Mode())
 	}
 	leftovers, _ := filepath.Glob(filepath.Join(dir, ".ymm-update-*"))
@@ -222,24 +225,30 @@ func TestReplaceBinary(t *testing.T) {
 }
 
 func TestReplaceBinary_NotWritable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root can write anywhere")
 	}
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "ymm")
 	_ = os.WriteFile(exe, []byte("old"), 0o755)
-	_ = os.Chmod(dir, 0o555)
-	defer os.Chmod(dir, 0o755)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	if err := replace_binary(tar_gz(t, map[string]string{"ymm": "new"}), exe); !errors.Is(err, ErrNotWritable) {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestBundleOf(t *testing.T) {
-	if got := bundle_of("/Applications/Ymm.app/Contents/MacOS/ymm"); got != "/Applications/Ymm.app" {
+	exe := filepath.FromSlash("/Applications/Ymm.app/Contents/MacOS/ymm")
+	if got := bundle_of(exe); got != filepath.FromSlash("/Applications/Ymm.app") {
 		t.Errorf("bundle_of = %q", got)
 	}
-	if got := bundle_of("/usr/local/bin/ymm"); got != "" {
+	if got := bundle_of(filepath.FromSlash("/usr/local/bin/ymm")); got != "" {
 		t.Errorf("bundle_of = %q", got)
 	}
 }
