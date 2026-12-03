@@ -355,8 +355,9 @@ func (e *Engine) dispatch(ctx context.Context, r calendar.Reminder) {
 	e.snoozeMu.Unlock()
 
 	// A snoozed meeting is announced by fire_expired_snoozes instead, and a
-	// paused engine drops the alert. Either way the reminder is consumed.
-	if !is_snoozed && !e.paused_at(time.Now()) {
+	// paused engine or muted calendar drops the alert. Either way the
+	// reminder is consumed, so unmuting or resuming does not replay it.
+	if !is_snoozed && !e.paused_at(time.Now()) && !e.is_muted(r.Meeting.CalendarIdx) {
 		e.deliver(ctx, r)
 	}
 
@@ -432,6 +433,9 @@ func (e *Engine) fire_expired_snoozes(ctx context.Context, meetings []calendar.M
 			if m.Key() != key {
 				continue
 			}
+			if e.is_muted(m.CalendarIdx) {
+				break
+			}
 			// Not worth announcing once the meeting itself is over.
 			if now.Before(m.End) || !now.After(m.Start.Add(time.Minute)) {
 				mins := int(m.Start.Sub(now) / time.Minute)
@@ -482,12 +486,15 @@ func (e *Engine) run_daily_agenda(ctx context.Context) {
 }
 
 // agenda_meetings returns the meetings on ref's calendar day, minus the ones
-// the user asked not to be reminded about.
+// the user asked not to be reminded about and those on muted calendars.
 func (e *Engine) agenda_meetings(ref time.Time) []calendar.Meeting {
 	var out []calendar.Meeting
 	for _, m := range meetings_for_day(e.UpcomingMeetings(), ref) {
 		if m.CalendarIdx >= 0 && m.CalendarIdx < len(e.settings.Calendars) {
 			cal := e.settings.Calendars[m.CalendarIdx]
+			if cal.Muted {
+				continue
+			}
 			if (cal.SkipFree && m.ShowAs == calendar.ShowAsFree) || (cal.SkipAllDay && m.IsAllDay) {
 				continue
 			}
@@ -539,6 +546,14 @@ func meetings_for_day(all []calendar.Meeting, ref time.Time) []calendar.Meeting 
 		}
 	}
 	return out
+}
+
+// is_muted reports whether calendar cal_idx (0-indexed) is muted.
+func (e *Engine) is_muted(cal_idx int) bool {
+	if cal_idx < 0 || cal_idx >= len(e.settings.Calendars) {
+		return false
+	}
+	return e.settings.Calendars[cal_idx].Muted
 }
 
 // webhookAppliesToCalendar returns true when the webhook should fire for

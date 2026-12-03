@@ -194,25 +194,65 @@ func SaveSettings(ef *EnvFile, s Settings, path string) error {
 
 // ---- mapping between Settings and env keys ----
 
+// calendar_env_keys names the .env keys for one calendar.
+type calendar_env_keys struct {
+	url, name, reminder, skip_free, skip_all_day, muted, bearer, username, password string
+}
+
+// calendar_keys returns the keys for calendar n (1-indexed). The first
+// calendar keeps its original unnumbered names.
+func calendar_keys(n int) calendar_env_keys {
+	if n == 1 {
+		return calendar_env_keys{
+			url:          "OUTLOOK_ALERTS_CALENDAR_URL",
+			name:         "OUTLOOK_ALERTS_CALENDAR_NAME",
+			reminder:     "OUTLOOK_ALERTS_REMINDER_MINUTES",
+			skip_free:    "OUTLOOK_ALERTS_SKIP_FREE",
+			skip_all_day: "OUTLOOK_ALERTS_SKIP_ALL_DAY",
+			muted:        "OUTLOOK_ALERTS_CALENDAR_MUTED",
+			bearer:       "OUTLOOK_ALERTS_CALENDAR_BEARER_TOKEN",
+			username:     "OUTLOOK_ALERTS_CALENDAR_USERNAME",
+			password:     "OUTLOOK_ALERTS_CALENDAR_PASSWORD",
+		}
+	}
+	p := fmt.Sprintf("OUTLOOK_ALERTS_CALENDAR_%d_", n)
+	return calendar_env_keys{
+		url:          p + "URL",
+		name:         p + "NAME",
+		reminder:     p + "REMINDER_MINUTES",
+		skip_free:    p + "SKIP_FREE",
+		skip_all_day: p + "SKIP_ALL_DAY",
+		muted:        p + "MUTED",
+		bearer:       p + "BEARER_TOKEN",
+		username:     p + "USERNAME",
+		password:     p + "PASSWORD",
+	}
+}
+
+func (k calendar_env_keys) all() []string {
+	return []string{k.url, k.name, k.reminder, k.skip_free, k.skip_all_day, k.muted, k.bearer, k.username, k.password}
+}
+
 func settingsFromEnv(ef *EnvFile) Settings {
 	s := DefaultSettings()
 
 	// First calendar/webhook use the OUTLOOK_ALERTS_ prefix directly.
-	addCalendar := func(urlKey, nameKey, reminderKey, skipFreeKey, skipAllDayKey, bearerKey, userKey, passKey string) {
-		url := ef.get(urlKey)
+	addCalendar := func(k calendar_env_keys) {
+		url := ef.get(k.url)
 		if url == "" {
 			return
 		}
 		c := CalendarConfig{
 			URL:         url,
-			Name:        ef.get(nameKey),
-			SkipFree:    parseBool(ef.get(skipFreeKey)),
-			SkipAllDay:  parseBool(ef.get(skipAllDayKey)),
-			BearerToken: ef.get(bearerKey),
-			Username:    ef.get(userKey),
-			Password:    ef.get(passKey),
+			Name:        ef.get(k.name),
+			SkipFree:    parseBool(ef.get(k.skip_free)),
+			SkipAllDay:  parseBool(ef.get(k.skip_all_day)),
+			Muted:       parseBool(ef.get(k.muted)),
+			BearerToken: ef.get(k.bearer),
+			Username:    ef.get(k.username),
+			Password:    ef.get(k.password),
 		}
-		if rem := ef.get(reminderKey); rem != "" {
+		if rem := ef.get(k.reminder); rem != "" {
 			c.ReminderMinutes = parseIntList(rem)
 		} else {
 			c.ReminderMinutes = []int{5}
@@ -234,16 +274,7 @@ func settingsFromEnv(ef *EnvFile) Settings {
 		s.Webhooks = append(s.Webhooks, w)
 	}
 
-	addCalendar(
-		"OUTLOOK_ALERTS_CALENDAR_URL",
-		"OUTLOOK_ALERTS_CALENDAR_NAME",
-		"OUTLOOK_ALERTS_REMINDER_MINUTES",
-		"OUTLOOK_ALERTS_SKIP_FREE",
-		"OUTLOOK_ALERTS_SKIP_ALL_DAY",
-		"OUTLOOK_ALERTS_CALENDAR_BEARER_TOKEN",
-		"OUTLOOK_ALERTS_CALENDAR_USERNAME",
-		"OUTLOOK_ALERTS_CALENDAR_PASSWORD",
-	)
+	addCalendar(calendar_keys(1))
 	addWebhook(
 		"OUTLOOK_ALERTS_WEBHOOK_URL",
 		"OUTLOOK_ALERTS_WEBHOOK_FORMAT",
@@ -252,17 +283,7 @@ func settingsFromEnv(ef *EnvFile) Settings {
 	)
 
 	for n := 2; n <= 20; n++ {
-		prefix := fmt.Sprintf("OUTLOOK_ALERTS_CALENDAR_%d_", n)
-		addCalendar(
-			prefix+"URL",
-			prefix+"NAME",
-			prefix+"REMINDER_MINUTES",
-			prefix+"SKIP_FREE",
-			prefix+"SKIP_ALL_DAY",
-			prefix+"BEARER_TOKEN",
-			prefix+"USERNAME",
-			prefix+"PASSWORD",
-		)
+		addCalendar(calendar_keys(n))
 		wp := fmt.Sprintf("OUTLOOK_ALERTS_WEBHOOK_%d_", n)
 		addWebhook(wp+"URL", wp+"FORMAT", wp+"HEADERS", wp+"CALENDARS")
 	}
@@ -304,15 +325,16 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 		}
 	}
 
-	writeCalendar := func(urlKey, nameKey, reminderKey, skipFreeKey, skipAllDayKey, bearerKey, userKey, passKey string, c CalendarConfig) {
-		setOrDelete(urlKey, c.URL)
-		setOrDelete(nameKey, c.Name)
-		setOrDelete(reminderKey, formatIntList(c.ReminderMinutes))
-		setOrDelete(skipFreeKey, formatBool(c.SkipFree))
-		setOrDelete(skipAllDayKey, formatBool(c.SkipAllDay))
-		setOrDelete(bearerKey, c.BearerToken)
-		setOrDelete(userKey, c.Username)
-		setOrDelete(passKey, c.Password)
+	writeCalendar := func(k calendar_env_keys, c CalendarConfig) {
+		setOrDelete(k.url, c.URL)
+		setOrDelete(k.name, c.Name)
+		setOrDelete(k.reminder, formatIntList(c.ReminderMinutes))
+		setOrDelete(k.skip_free, formatBool(c.SkipFree))
+		setOrDelete(k.skip_all_day, formatBool(c.SkipAllDay))
+		setOrDelete(k.muted, formatBool(c.Muted))
+		setOrDelete(k.bearer, c.BearerToken)
+		setOrDelete(k.username, c.Username)
+		setOrDelete(k.password, c.Password)
 	}
 
 	writeWebhook := func(urlKey, fmtKey, headersKey, calsKey string, w WebhookConfig) {
@@ -324,10 +346,9 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 
 	// Clear numbered entries that no longer exist before writing.
 	for n := 2; n <= 20; n++ {
-		cp := fmt.Sprintf("OUTLOOK_ALERTS_CALENDAR_%d_", n)
 		wp := fmt.Sprintf("OUTLOOK_ALERTS_WEBHOOK_%d_", n)
-		for _, suffix := range []string{"URL", "NAME", "REMINDER_MINUTES", "SKIP_FREE", "SKIP_ALL_DAY", "BEARER_TOKEN", "USERNAME", "PASSWORD"} {
-			ef.delete(cp + suffix)
+		for _, key := range calendar_keys(n).all() {
+			ef.delete(key)
 		}
 		for _, suffix := range []string{"URL", "FORMAT", "HEADERS", "CALENDARS"} {
 			ef.delete(wp + suffix)
@@ -335,23 +356,7 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 	}
 
 	for i, c := range s.Calendars {
-		if i == 0 {
-			writeCalendar(
-				"OUTLOOK_ALERTS_CALENDAR_URL",
-				"OUTLOOK_ALERTS_CALENDAR_NAME",
-				"OUTLOOK_ALERTS_REMINDER_MINUTES",
-				"OUTLOOK_ALERTS_SKIP_FREE",
-				"OUTLOOK_ALERTS_SKIP_ALL_DAY",
-				"OUTLOOK_ALERTS_CALENDAR_BEARER_TOKEN",
-				"OUTLOOK_ALERTS_CALENDAR_USERNAME",
-				"OUTLOOK_ALERTS_CALENDAR_PASSWORD",
-				c,
-			)
-		} else {
-			p := fmt.Sprintf("OUTLOOK_ALERTS_CALENDAR_%d_", i+1)
-			writeCalendar(p+"URL", p+"NAME", p+"REMINDER_MINUTES", p+"SKIP_FREE", p+"SKIP_ALL_DAY",
-				p+"BEARER_TOKEN", p+"USERNAME", p+"PASSWORD", c)
-		}
+		writeCalendar(calendar_keys(i+1), c)
 	}
 
 	for i, w := range s.Webhooks {
