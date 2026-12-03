@@ -49,8 +49,11 @@ func TestCalendarEditor_SwitchLabelsFitLeftOfSwitch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		png.Encode(f, win.Canvas().Capture())
+		err = png.Encode(f, win.Canvas().Capture())
 		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	rows := []struct{ label, caption string }{
 		{"Skip meetings marked Free", ""},
