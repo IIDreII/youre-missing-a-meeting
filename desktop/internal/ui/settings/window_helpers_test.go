@@ -140,3 +140,14 @@ func TestWebhookScopeSummary_MultipleCalendars(t *testing.T) {
 		t.Errorf("webhook_scope_summary([1,3]) = %q, want %q", got, want)
 	}
 }
+
+func TestCalendarSummary_Muted(t *testing.T) {
+	cal := config.CalendarConfig{ReminderMinutes: []int{5}}
+	if got := calendar_summary(cal); got != "5 min reminder" {
+		t.Errorf("unmuted summary = %q", got)
+	}
+	cal.Muted = true
+	if got := calendar_summary(cal); got != "5 min reminder (muted)" {
+		t.Errorf("muted summary = %q", got)
+	}
+}

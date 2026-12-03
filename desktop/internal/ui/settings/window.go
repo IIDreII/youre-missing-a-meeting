@@ -117,7 +117,7 @@ func build_calendars_tab(win fyne.Window, s *state) *fyne.Container {
 			name_label.TextStyle = fyne.TextStyle{Bold: true}
 			url_label := widget.NewLabel(mask_url(cal.URL))
 			url_label.Wrapping = fyne.TextWrapWord
-			remind_label := widget.NewLabel(reminder_summary(cal.ReminderMinutes))
+			remind_label := widget.NewLabel(calendar_summary(cal))
 			remind_label.TextStyle = fyne.TextStyle{Italic: true}
 			detail := container.NewVBox(name_label, url_label, remind_label)
 
@@ -186,6 +186,9 @@ func show_calendar_dialog(win fyne.Window, cal *config.CalendarConfig, title str
 		reminder_row.Add(c)
 	}
 
+	mute_check := widget.NewCheck("Mute alerts from this calendar", nil)
+	mute_check.SetChecked(cal.Muted)
+
 	// Advanced fields
 	skip_free := widget.NewCheck("Skip free / tentative meetings", nil)
 	skip_free.SetChecked(cal.SkipFree)
@@ -222,6 +225,7 @@ func show_calendar_dialog(win fyne.Window, cal *config.CalendarConfig, title str
 		widget.NewFormItem("URL", url_entry),
 		widget.NewFormItem("Name", name_entry),
 		widget.NewFormItem("Remind me", reminder_row),
+		widget.NewFormItem("", mute_check),
 	)
 
 	content := container.NewVBox(basic_form, accordion)
@@ -242,6 +246,7 @@ func show_calendar_dialog(win fyne.Window, cal *config.CalendarConfig, title str
 		if len(cal.ReminderMinutes) == 0 {
 			cal.ReminderMinutes = []int{5}
 		}
+		cal.Muted = mute_check.Checked
 		cal.SkipFree = skip_free.Checked
 		cal.SkipAllDay = skip_all_day.Checked
 		cal.BearerToken = strings.TrimSpace(bearer_entry.Text)
@@ -251,6 +256,15 @@ func show_calendar_dialog(win fyne.Window, cal *config.CalendarConfig, title str
 	}, win)
 	dlg.Resize(fyne.NewSize(420, 0))
 	dlg.Show()
+}
+
+// calendar_summary is the italic line under a calendar in the list.
+func calendar_summary(cal config.CalendarConfig) string {
+	summary := reminder_summary(cal.ReminderMinutes)
+	if cal.Muted {
+		summary += " (muted)"
+	}
+	return summary
 }
 
 // reminder_summary formats reminder minutes for display in the calendar list.
