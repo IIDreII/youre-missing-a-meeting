@@ -86,6 +86,24 @@ func TestTrayIcon(t *testing.T) {
 	}
 }
 
+func TestConflicts_FreeBusyBlocks(t *testing.T) {
+	start := time.Date(2026, time.December, 8, 10, 0, 0, 0, time.Local)
+	block := func(uid string, from, mins int) calendar.Meeting {
+		s := start.Add(time.Duration(from) * time.Minute)
+		return calendar.Meeting{UID: uid, Start: s, End: s.Add(time.Duration(mins) * time.Minute), IsFreeBusy: true}
+	}
+	first := block("freebusy-0-a", 0, 30)
+	adjacent := block("freebusy-0-b", 30, 30)
+	overlap := block("freebusy-1-c", 15, 30)
+
+	if conflicts(first, []calendar.Meeting{first, adjacent}) {
+		t.Error("back-to-back blocks do not conflict")
+	}
+	if !conflicts(first, []calendar.Meeting{first, overlap}) {
+		t.Error("overlapping blocks conflict, as for full feeds")
+	}
+}
+
 func TestPauseStatus(t *testing.T) {
 	loc := time.FixedZone("test", -5*60*60)
 	now := time.Date(2026, time.March, 10, 14, 0, 0, 0, loc) // a Tuesday
