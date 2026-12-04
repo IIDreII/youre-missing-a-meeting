@@ -33,6 +33,8 @@ func format_display_name(f config.WebhookFormat) string {
 		return "Slack"
 	case config.FormatNtfy:
 		return "ntfy"
+	case config.FormatApprise:
+		return "Apprise"
 	default:
 		return string(f)
 	}
@@ -63,6 +65,8 @@ func display_name_to_format(name string) config.WebhookFormat {
 		return config.FormatSlack
 	case "ntfy":
 		return config.FormatNtfy
+	case "Apprise":
+		return config.FormatApprise
 	default:
 		return config.FormatJSON
 	}

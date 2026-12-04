@@ -8,6 +8,10 @@ const (
 	FormatDiscord WebhookFormat = "discord"
 	FormatSlack   WebhookFormat = "slack"
 	FormatNtfy    WebhookFormat = "ntfy"
+	// FormatApprise sends through apprise-go: the webhook URL is an Apprise
+	// service URL (for example tgram://token/chat_id) instead of an http(s)
+	// endpoint.
+	FormatApprise WebhookFormat = "apprise"
 )
 
 // CalendarConfig holds settings for one calendar subscription.

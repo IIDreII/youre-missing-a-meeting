@@ -16,7 +16,7 @@ import (
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/webhook"
 )
 
-var format_options = []string{"Slack", "Discord", "ntfy", "JSON"}
+var format_options = []string{"Slack", "Discord", "ntfy", "Apprise", "JSON"}
 
 func (s *state) build_webhooks_pane() fyne.CanvasObject {
 	add := w.NewButton("+ Add", w.ButtonSecondary, func() {
@@ -24,7 +24,7 @@ func (s *state) build_webhooks_pane() fyne.CanvasObject {
 		s.open_hooks[len(s.cfg.Webhooks)-1] = true
 		s.rebuild_pane()
 	})
-	note := w.NewParagraph("Also post each reminder to Slack, Discord, ntfy or any JSON endpoint.")
+	note := w.NewParagraph("Also post each reminder to Slack, Discord, ntfy, any Apprise service URL or any JSON endpoint.")
 	parts := []fyne.CanvasObject{pane_header("Webhooks", add), note}
 	if bar := s.undo_bar(); bar != nil {
 		parts = append(parts, bar)

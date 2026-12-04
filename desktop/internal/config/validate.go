@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	apprise "github.com/unraid/apprise-go"
 )
 
 // Validate checks s and returns every problem found.
@@ -41,6 +43,10 @@ func Validate(s Settings) []error {
 		label := webhookLabel(i)
 		if w.URL == "" {
 			add("%s: URL is required", label)
+		} else if w.Format == FormatApprise {
+			if err := validate_apprise_url(w.URL); err != nil {
+				add("%s: %v", label, err)
+			}
 		} else {
 			u, err := url.ParseRequestURI(w.URL)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -50,12 +56,12 @@ func Validate(s Settings) []error {
 			}
 		}
 		switch w.Format {
-		case FormatJSON, FormatDiscord, FormatSlack, FormatNtfy:
+		case FormatJSON, FormatDiscord, FormatSlack, FormatNtfy, FormatApprise:
 			// valid
 		case "":
 			// allowed; defaults to json
 		default:
-			add("%s: unknown format %q (use json, discord, slack, or ntfy)", label, w.Format)
+			add("%s: unknown format %q (use json, discord, slack, ntfy, or apprise)", label, w.Format)
 		}
 		for _, idx := range w.Calendars {
 			if idx < 1 || idx > len(s.Calendars) {
@@ -133,4 +139,17 @@ func ResolveLocation(name string) *time.Location {
 		return time.Local
 	}
 	return loc
+}
+
+// validate_apprise_url checks that raw is an Apprise service URL whose
+// scheme apprise-go supports. The URL is not echoed: it holds tokens.
+func validate_apprise_url(raw string) error {
+	scheme, _, found := strings.Cut(raw, "://")
+	if !found || scheme == "" {
+		return fmt.Errorf("URL must be an Apprise URL such as tgram://token/chat_id")
+	}
+	if !apprise.SupportsSchema(strings.ToLower(scheme)) {
+		return fmt.Errorf("Apprise does not support the %q scheme", scheme)
+	}
+	return nil
 }

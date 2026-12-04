@@ -296,7 +296,7 @@ OUTLOOK_ALERTS_DAILY_AGENDA_TIME=08:00
 # Launch ymm at login
 OUTLOOK_ALERTS_START_AT_LOGIN=true
 
-# Optional webhook: json (default), slack, discord, or ntfy
+# Optional webhook: json (default), slack, discord, ntfy, or apprise
 OUTLOOK_ALERTS_WEBHOOK_URL=https://hooks.slack.com/services/...
 OUTLOOK_ALERTS_WEBHOOK_FORMAT=slack
 
@@ -317,6 +317,8 @@ OUTLOOK_ALERTS_CHANGE_ALERT_DETAILS=false
 ```
 
 For ntfy, use the topic URL (`https://ntfy.sh/my-topic`) as the webhook URL.
+
+For `apprise`, the webhook URL is an [Apprise](https://github.com/unraid/apprise-go) service URL such as `tgram://bot_token/chat_id`, which reaches Telegram, Pushover, Matrix, email and 100+ other services without an HTTP endpoint of your own.
 
 Meetings that start at the same minute are announced together ("2 meetings in 5 min", one title per line) in the desktop notification and in Slack, Discord and ntfy messages; JSON webhooks still get one payload per meeting. A reminder for a meeting that overlaps another adds a line such as "Overlaps Cabal Leads", and JSON payloads carry the clashing titles in `overlaps`.
 
