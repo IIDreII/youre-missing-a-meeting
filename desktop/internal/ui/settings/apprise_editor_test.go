@@ -174,7 +174,7 @@ func TestAppriseEditor_RawURLFollowsFormAndFormFollowsRaw(t *testing.T) {
 
 	// A broken raw URL is flagged under the raw box.
 	raw.SetText("not a url")
-	if !strings.Contains(texts(root), "An Apprise URL starts with a scheme") {
+	if !strings.Contains(texts(root), "an Apprise URL starts with a scheme") {
 		t.Errorf("no problem shown: %s", texts(root))
 	}
 	raw.SetText("zap://refuse")
@@ -376,7 +376,7 @@ func TestAppriseEditor_CatalogUnavailableFallsBackToRaw(t *testing.T) {
 		t.Errorf("URL = %q", got)
 	}
 	raw.SetText("nope://x")
-	if !strings.Contains(visible_texts(root), "does not support") {
+	if !strings.Contains(visible_texts(root), "is not supported") {
 		t.Errorf("unsupported scheme not flagged: %s", visible_texts(root))
 	}
 	if len(service_buttons(root)) != 0 {

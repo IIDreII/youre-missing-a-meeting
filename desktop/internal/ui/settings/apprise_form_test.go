@@ -230,7 +230,7 @@ func TestAppriseCatalogCache(t *testing.T) {
 		t.Errorf("loader ran %d times, want 1", calls)
 	}
 	reset_apprise_catalog()
-	apprise_catalog_or_err()
+	_, _ = apprise_catalog_or_err()
 	if calls != 2 {
 		t.Errorf("loader ran %d times after reset, want 2", calls)
 	}
@@ -281,7 +281,7 @@ func TestAppriseURLMessage(t *testing.T) {
 	if got := apprise_url_message("tgram://tok/room"); got != "" {
 		t.Errorf("fallback accepts a supported scheme: %q", got)
 	}
-	if got := apprise_url_message("nope://x"); !strings.Contains(got, "does not support") {
+	if got := apprise_url_message("nope://x"); !strings.Contains(got, "is not supported") {
 		t.Errorf("fallback rejects an unsupported scheme: %q", got)
 	}
 }

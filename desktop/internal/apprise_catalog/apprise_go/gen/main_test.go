@@ -29,7 +29,9 @@ func TestRun_WritesOneServicePerLine(t *testing.T) {
 func TestRun_Errors(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.json")
-	os.WriteFile(bad, []byte("{"), 0o600)
+	if err := os.WriteFile(bad, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := run(filepath.Join(dir, "missing.json"), filepath.Join(dir, "o")); err == nil {
 		t.Error("missing schema file accepted")
 	}
@@ -37,7 +39,9 @@ func TestRun_Errors(t *testing.T) {
 		t.Error("bad schema accepted")
 	}
 	good := filepath.Join(dir, "good.json")
-	os.WriteFile(good, []byte(schema), 0o600)
+	if err := os.WriteFile(good, []byte(schema), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := run(good, filepath.Join(dir, "no", "such", "dir", "o")); err == nil {
 		t.Error("unwritable output accepted")
 	}

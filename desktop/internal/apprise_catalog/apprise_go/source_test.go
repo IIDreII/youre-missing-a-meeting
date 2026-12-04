@@ -195,7 +195,7 @@ func TestSnapshot_IsPrettyOneServicePerLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(string(data)), "\r\n", "\n"), "\n")
 	if lines[0] != "[" || lines[len(lines)-1] != "]" || len(lines) < 100 {
 		t.Errorf("unexpected layout: %d lines", len(lines))
 	}

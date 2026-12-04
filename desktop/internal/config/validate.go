@@ -149,7 +149,7 @@ func validate_apprise_url(raw string) error {
 		return fmt.Errorf("URL must be an Apprise URL such as tgram://token/chat_id")
 	}
 	if !apprise.SupportsSchema(strings.ToLower(scheme)) {
-		return fmt.Errorf("Apprise does not support the %q scheme", scheme)
+		return fmt.Errorf("the %q scheme is not supported by Apprise", scheme)
 	}
 	return nil
 }

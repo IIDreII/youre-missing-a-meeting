@@ -313,8 +313,8 @@ func TestValidate_URL(t *testing.T) {
 		want    string
 		checked bool
 	}{
-		{"", "Enter an Apprise URL", false},
-		{"   ", "Enter an Apprise URL", false},
+		{"", "enter an Apprise URL", false},
+		{"   ", "enter an Apprise URL", false},
 		{"just words", "starts with a scheme", false},
 		{"zeta://12:abc", "", true},
 		{"zeta://refuse-me", "rejected zeta://****", true},

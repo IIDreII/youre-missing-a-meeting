@@ -543,10 +543,10 @@ func clean(svc Service, in Input) bool {
 func (e *engine) Validate_url(raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return fmt.Errorf("Enter an Apprise URL such as tgram://token/chat_id")
+		return fmt.Errorf("enter an Apprise URL such as tgram://token/chat_id")
 	}
 	if _, _, _, ok := split_url(raw); !ok {
-		return fmt.Errorf("An Apprise URL starts with a scheme and ://, for example tgram://token/chat_id")
+		return fmt.Errorf("an Apprise URL starts with a scheme and ://, for example tgram://token/chat_id")
 	}
 	if err := e.src.Check_url(raw); err != nil {
 		return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), raw, e.Mask_url(raw)))
