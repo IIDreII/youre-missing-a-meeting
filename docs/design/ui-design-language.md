@@ -230,7 +230,7 @@ Caption-size text placed next to the control that produced it. Used instead of i
 
 **Webhooks pane** (Advanced)
 - One-line explanation, "+ Add", expandable rows titled by format with subtitle `masked URL · scope`.
-- Edit area: URL, Format select, Calendars chips (none selected means all), "Custom headers" disclosure, "Send test", "Remove".
+- Edit area: URL (for the Apprise format, a service filter and list, then a form generated from the chosen service with a masked URL preview and an "Advanced: paste a raw Apprise URL" disclosure), Format select, Calendars chips (none selected means all), "Custom headers" disclosure, "Send test", "Remove".
 
 **Validation:** invalid fields get an `alert` border and a caption under the field. Invalid values are not saved; the rest of the form still autosaves.
 
@@ -315,8 +315,10 @@ Matches the Epic / Story / Task templates in `.github/ISSUE_TEMPLATE`.
 
 Where the first implementation differs from the text above, and why:
 
-- **Webhook format** is a row of single-select chips, not a dropdown. Four
-  options fit on one line and save a click.
+- **Webhook format** is a row of single-select chips, not a dropdown. Five
+  options fit on one line and save a click. The Apprise format replaces the
+  URL box with a filter box and a short result list (a chip row would not
+  scale to 150+ services), then a form built from the service's fields.
 - **Times** use the 24-hour clock everywhere ("15:04"), as in the mockup.
 - **"Remind me in"** before the snooze chips is dropped when the hero card is
   too narrow to fit it beside the join button.

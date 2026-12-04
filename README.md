@@ -318,7 +318,7 @@ OUTLOOK_ALERTS_CHANGE_ALERT_DETAILS=false
 
 For ntfy, use the topic URL (`https://ntfy.sh/my-topic`) as the webhook URL.
 
-For `apprise`, the webhook URL is an [Apprise](https://github.com/unraid/apprise-go) service URL such as `tgram://bot_token/chat_id`, which reaches Telegram, Pushover, Matrix, email and 100+ other services without an HTTP endpoint of your own.
+For `apprise`, the webhook URL is an [Apprise](https://github.com/unraid/apprise-go) service URL such as `tgram://bot_token/chat_id`, which reaches Telegram, Pushover, Matrix, email and 100+ other services without an HTTP endpoint of your own. In the settings window, choosing the Apprise format shows a searchable service list and a form for the service you pick (secrets are masked in the preview); "Advanced: paste a raw Apprise URL" always works, and is all you see if the service list cannot load. The list comes from a snapshot of apprise-go's service schema embedded at build time; refresh it with `go generate ./internal/apprise_catalog/...` from `desktop/` after bumping apprise-go.
 
 Meetings that start at the same minute are announced together ("2 meetings in 5 min", one title per line) in the desktop notification and in Slack, Discord and ntfy messages; JSON webhooks still get one payload per meeting. A reminder for a meeting that overlaps another adds a line such as "Overlaps Cabal Leads", and JSON payloads carry the clashing titles in `overlaps`.
 
@@ -395,7 +395,8 @@ desktop/
 │   ├── ui/settings/   # Settings window: sidebar panes, autosave, inline Undo
 │   ├── autostart/     # Platform-specific login-item registration
 │   ├── updater/       # GitHub Releases version check
-│   ├── webhook/       # HTTP POST formatting (JSON, Slack, Discord)
+│   ├── webhook/       # HTTP POST formatting (JSON, Slack, Discord, ntfy) and Apprise delivery
+│   ├── apprise_catalog/ # Apprise service model, URL build/parse, and the apprise-go adapter
 │   ├── assets/        # Embedded PNG tray icons
 │   └── singleinstance/# Single-instance guard (named mutex on Windows, flock elsewhere)
 └── cmd/gen-icons/     # Programmatic icon generator (run once; output committed)
