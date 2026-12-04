@@ -153,3 +153,9 @@ func validate_apprise_url(raw string) error {
 	}
 	return nil
 }
+
+// ValidateAppriseURL reports why raw cannot be an Apprise webhook URL, for
+// callers (the settings window) that need the same check as saving.
+func ValidateAppriseURL(raw string) error {
+	return validate_apprise_url(strings.TrimSpace(raw))
+}

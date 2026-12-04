@@ -201,3 +201,14 @@ func TestValidateAppriseWebhook(t *testing.T) {
 		t.Fatalf("want one error without the URL, got %v", errs)
 	}
 }
+
+func TestValidateAppriseURL(t *testing.T) {
+	if err := ValidateAppriseURL("  tgram://token/chat  "); err != nil {
+		t.Errorf("supported scheme: %v", err)
+	}
+	for _, raw := range []string{"", "no scheme", "nope-scheme://x"} {
+		if err := ValidateAppriseURL(raw); err == nil {
+			t.Errorf("ValidateAppriseURL(%q) accepted", raw)
+		}
+	}
+}

@@ -24,7 +24,7 @@ func (s *state) build_webhooks_pane() fyne.CanvasObject {
 		s.open_hooks[len(s.cfg.Webhooks)-1] = true
 		s.rebuild_pane()
 	})
-	note := w.NewParagraph("Also post each reminder to Slack, Discord, ntfy, any Apprise service URL or any JSON endpoint.")
+	note := w.NewParagraph("Also post each reminder to Slack, Discord, ntfy, any of 100+ Apprise services or any JSON endpoint.")
 	parts := []fyne.CanvasObject{pane_header("Webhooks", add), note}
 	if bar := s.undo_bar(); bar != nil {
 		parts = append(parts, bar)
@@ -42,10 +42,17 @@ func (s *state) build_webhooks_pane() fyne.CanvasObject {
 
 func (s *state) webhook_subtitle(i int) string {
 	wh := s.cfg.Webhooks[i]
+	if wh.Format == config.FormatApprise && wh.URL == "" {
+		return apprise_subtitle("")
+	}
 	if wh.URL == "" {
 		return "Paste the webhook URL to finish"
 	}
-	return short_url(wh.URL) + " · " + webhook_scope_summary(wh.Calendars, s.cfg.Calendars)
+	where := short_url(wh.URL)
+	if wh.Format == config.FormatApprise {
+		where = apprise_subtitle(wh.URL)
+	}
+	return where + " · " + webhook_scope_summary(wh.Calendars, s.cfg.Calendars)
 }
 
 func (s *state) webhook_row(i int) fyne.CanvasObject {
@@ -84,6 +91,24 @@ func (s *state) webhook_editor(i int) fyne.CanvasObject {
 		check_url()
 	}
 
+	// An Apprise webhook swaps the plain URL box for the service picker and
+	// generated form; the other formats keep the box.
+	url_area := w.NewVStack(0)
+	show_url_area := func() {
+		if wh.Format == config.FormatApprise {
+			url_area.Objects = []fyne.CanvasObject{new_apprise_editor(wh, func() { s.hook_changed(i) }, s.pane_host.Refresh).object()}
+		} else {
+			if url_entry.Text != wh.URL {
+				url_entry.SetText(wh.URL)
+			}
+			if wh.URL != "" {
+				check_url()
+			}
+			url_area.Objects = []fyne.CanvasObject{url_field.box}
+		}
+	}
+	show_url_area()
+
 	// Format is a single choice from four, so chips beat a dropdown: one
 	// click instead of two.
 	format_flow := w.NewFlow(6, 290)
@@ -93,9 +118,15 @@ func (s *state) webhook_editor(i int) fyne.CanvasObject {
 		chip := w.NewChip(name, nil)
 		chip.Selected = format_display_name(wh.Format) == name
 		chip.OnTapped = func() {
+			was_apprise := wh.Format == config.FormatApprise
 			wh.Format = display_name_to_format(name)
 			for _, c := range format_chips {
 				c.SetSelected(c == chip)
+			}
+			if was_apprise != (wh.Format == config.FormatApprise) {
+				show_url_area()
+				url_area.Refresh()
+				s.pane_host.Refresh()
 			}
 			s.hook_changed(i)
 		}
@@ -151,7 +182,7 @@ func (s *state) webhook_editor(i int) fyne.CanvasObject {
 	remove := w.NewButton("Remove", w.ButtonDanger, func() { s.remove_webhook(i) })
 	footer := w.NewHStack(8, send, w.Grow(result), remove)
 
-	return w.Inset(w.NewVStack(12, url_field.box, format_field.box, scope_field.box, w.NewVStack(0, disclosure, headers_box), footer), 4, 12, 14, 12)
+	return w.Inset(w.NewVStack(12, url_area, format_field.box, scope_field.box, w.NewVStack(0, disclosure, headers_box), footer), 4, 12, 14, 12)
 }
 
 func (s *state) remove_webhook(i int) {
@@ -189,6 +220,9 @@ const insecure_webhook_warning = "Auth headers are sent unencrypted over http://
 // stops it working, else a warning when its auth headers would be sent in
 // clear, else "".
 func webhook_url_message(wh config.WebhookConfig) string {
+	if wh.Format == config.FormatApprise {
+		return apprise_url_message(wh.URL)
+	}
 	if msg := webhook_url_problem(wh.URL); msg != "" {
 		return msg
 	}
