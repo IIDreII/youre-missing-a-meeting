@@ -187,3 +187,28 @@ func TestResolveLocation(t *testing.T) {
 		t.Errorf("Asia/Tokyo = %s", got)
 	}
 }
+
+func TestValidateAppriseWebhook(t *testing.T) {
+	s := DefaultSettings()
+	s.Calendars = []CalendarConfig{{URL: "https://example.com/a.ics", ReminderMinutes: []int{5}}}
+	s.Webhooks = []WebhookConfig{{URL: "json://example.com/hook", Format: FormatApprise}}
+	if errs := Validate(s); len(errs) != 0 {
+		t.Fatalf("valid apprise URL rejected: %v", errs)
+	}
+	s.Webhooks[0].URL = "nosuchscheme://secret"
+	errs := Validate(s)
+	if len(errs) != 1 || strings.Contains(errs[0].Error(), "secret") {
+		t.Fatalf("want one error without the URL, got %v", errs)
+	}
+}
+
+func TestValidateAppriseURL(t *testing.T) {
+	if err := ValidateAppriseURL("  tgram://token/chat  "); err != nil {
+		t.Errorf("supported scheme: %v", err)
+	}
+	for _, raw := range []string{"", "no scheme", "nope-scheme://x"} {
+		if err := ValidateAppriseURL(raw); err == nil {
+			t.Errorf("ValidateAppriseURL(%q) accepted", raw)
+		}
+	}
+}

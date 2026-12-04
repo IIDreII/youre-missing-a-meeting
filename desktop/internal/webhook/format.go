@@ -47,6 +47,8 @@ func Format(format config.WebhookFormat, p Payload) ([]byte, error) {
 		return formatSlack(p)
 	case config.FormatNtfy:
 		return formatNtfy(p)
+	case config.FormatApprise:
+		return format_apprise(p)
 	default:
 		return formatGenericJSON(p)
 	}
@@ -162,6 +164,8 @@ func format_change(format config.WebhookFormat, c calendar.Change, now time.Time
 		return json.Marshal(map[string]string{"content": text})
 	case config.FormatSlack:
 		return json.Marshal(map[string]string{"text": text})
+	case config.FormatApprise:
+		return json.Marshal(apprise_message{Title: change_title, Body: text})
 	case config.FormatNtfy:
 		return json.Marshal(map[string]any{
 			"title":    change_title,

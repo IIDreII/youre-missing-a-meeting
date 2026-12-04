@@ -520,6 +520,8 @@ func parseFormat(v string) WebhookFormat {
 		return FormatSlack
 	case FormatNtfy:
 		return FormatNtfy
+	case FormatApprise:
+		return FormatApprise
 	default:
 		return FormatJSON
 	}

@@ -109,6 +109,9 @@ func isTransientNetworkError(err error) bool {
 }
 
 func doSend(ctx context.Context, client *http.Client, cfg config.WebhookConfig, payload []byte) error {
+	if cfg.Format == config.FormatApprise {
+		return send_apprise(ctx, cfg.URL, payload)
+	}
 	target := cfg.URL
 	if cfg.Format == config.FormatNtfy {
 		var err error
@@ -201,6 +204,8 @@ func SendTest(ctx context.Context, cfg config.WebhookConfig) error {
 		payload = map[string]string{"text": message}
 	case config.FormatDiscord:
 		payload = map[string]string{"content": message}
+	case config.FormatApprise:
+		payload = apprise_message{Title: "You're Missing a Meeting", Body: message}
 	case config.FormatNtfy:
 		payload = map[string]any{"title": "You're Missing a Meeting", "message": message, "tags": []string{"calendar"}}
 	default:
