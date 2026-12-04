@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.2](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/compare/v0.2.1...v0.2.2) (2026-12-04)
+
+
+### Features
+
+* **desktop:** add apprise_catalog, a provider-agnostic service model ([6d27137](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/6d2713759b612ce51cc685611735a6416f14b427))
+* **desktop:** generate the Apprise webhook form from the catalog ([9b795a7](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/9b795a71b0dc4174701a57b8a5fd0e4551f4247f))
+* **desktop:** send webhooks through apprise-go ([6520669](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/6520669a913cc50c467f9accc87e8ce2d2e9064b))
+* **desktop:** send webhooks through apprise-go with a dynamic service picker ([9cd28b9](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/9cd28b9430c196b378df4d5dfb01cbb72348d0d9))
+
+
+### Bug Fixes
+
+* **desktop:** satisfy lint and tolerate CRLF in the snapshot layout test ([c5f2cad](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/c5f2cad21d55508a0360a71e9252931339c3f1f8))
+
 ## [0.2.1](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/compare/v0.2.0...v0.2.1) (2026-12-04)
 
 
