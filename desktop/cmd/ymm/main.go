@@ -24,6 +24,7 @@ import (
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/engine"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/logfile"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/notify_text"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/singleinstance"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/tray"
 	uisettings "github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/settings"
@@ -122,6 +123,7 @@ func main() {
 
 	// Called from the engine goroutine; Fyne calls must go through fyne.Do.
 	notify_fn := func(title, body string) {
+		title, body = notify_text.Current(title, body)
 		fyne.Do(func() {
 			// A panic here would unwind the UI loop and kill the app.
 			defer func() {

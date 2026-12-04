@@ -420,6 +420,24 @@ func applySettingsToEnv(ef *EnvFile, s Settings) {
 		}
 	}
 
+	// The first entry of each list lives in unnumbered keys that the loop above
+	// skips, so clear them when the list is empty or they would load again.
+	if len(s.Calendars) == 0 {
+		for _, key := range calendar_keys(1).all() {
+			ef.delete(key)
+		}
+	}
+	if len(s.Webhooks) == 0 {
+		for _, key := range []string{
+			"OUTLOOK_ALERTS_WEBHOOK_URL",
+			"OUTLOOK_ALERTS_WEBHOOK_FORMAT",
+			"OUTLOOK_ALERTS_WEBHOOK_HEADERS",
+			"OUTLOOK_ALERTS_WEBHOOK_CALENDARS",
+		} {
+			ef.delete(key)
+		}
+	}
+
 	for i, c := range s.Calendars {
 		writeCalendar(calendar_keys(i+1), c)
 	}
