@@ -343,8 +343,11 @@ func main() {
 	if pending_relaunch != nil {
 		// The new version must be able to take the instance lock.
 		release_lock()
-		if err := pending_relaunch(); err != nil {
-			log.Printf("start updated app: %v", err)
+		// The installer starts the new version itself; when it did not run
+		// (declined UAC, a failed install), the current version is started
+		// again so the user is not left with nothing (#188).
+		if err := run_update_relaunch(pending_relaunch, relaunch_current); err != nil {
+			log.Printf("restart the app after an update: %v", err)
 		}
 	}
 }
