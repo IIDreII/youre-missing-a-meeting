@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.3](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/compare/v0.2.2...v0.2.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **desktop:** neutralise feed text for Windows toasts and clear a rem… ([49e3ff6](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/49e3ff6e9bbf200f7944cba77c9cef56ba5a931f))
+* **desktop:** neutralise feed text for Windows toasts and clear a removed only webhook ([#184](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/issues/184), [#185](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/issues/185)) ([3f9f583](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/commit/3f9f583c76d6d73a2d8b3b8c0835b0ebe7fdd9fa))
+
 ## [0.2.2](https://github.com/dirtybirthdaycake/youre-missing-a-meeting/compare/v0.2.1...v0.2.2) (2026-12-04)
 
 
