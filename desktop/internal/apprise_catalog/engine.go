@@ -225,7 +225,7 @@ func (e *engine) Build_url(service_id string, in Input) (Result, error) {
 	}
 
 	extra := clean_query(in.Query)
-	res.Masked = assemble(svc, t, scheme, values, lists, extra, true, true)
+	res.Masked = mask_userinfo(assemble(svc, t, scheme, values, lists, extra, true, true))
 	if res.Ok() {
 		res.URL = assemble(svc, t, scheme, values, lists, extra, false, false)
 		if err := e.src.Check_url(res.URL); err != nil {
@@ -397,7 +397,7 @@ func parse_regex(svc Service, t template) *regexp.Regexp {
 	}
 	var b strings.Builder
 	b.WriteString("^")
-	for _, s := range segs {
+	for i, s := range segs {
 		switch {
 		case s.token == "":
 			b.WriteString(regexp.QuoteMeta(s.literal))
@@ -406,6 +406,11 @@ func parse_regex(svc Service, t template) *regexp.Regexp {
 		default:
 			if f, _ := svc.Field_named(s.token); f.Type == Type_list {
 				b.WriteString("(.+?)")
+			} else if i+1 < len(segs) && segs[i+1].token == "" && strings.HasPrefix(segs[i+1].literal, "@") {
+				// A token sitting before an "@" is the userinfo: there a ":"
+				// separates user from password, so this token must not
+				// swallow "user:password" as one value.
+				b.WriteString("([^/:@?#]+?)")
 			} else {
 				b.WriteString("([^/@?#]+?)")
 			}
@@ -424,6 +429,12 @@ func unescape_value(v string) string {
 
 // parse_with reads raw's path and query into form values using template t.
 func parse_with(svc Service, t template, scheme, path, query string) (Input, bool) {
+	// The authority's "@" must agree with the template: a pasted
+	// "user:password@host" must not be crammed into a template whose shape
+	// has no userinfo, where it would land in a visible non-secret field.
+	if strings.Contains(authority_of(path), "@") != template_has_userinfo(t) {
+		return Input{}, false
+	}
 	m := parse_regex(svc, t).FindStringSubmatch(path)
 	if m == nil {
 		return Input{}, false
@@ -474,6 +485,26 @@ func query_token(t template, key string) string {
 		}
 	}
 	return ""
+}
+
+// authority_of is the part of a template path before the first "/", which is
+// where a URL's "user:password@host" lives.
+func authority_of(path string) string {
+	if end := strings.IndexByte(path, '/'); end >= 0 {
+		return path[:end]
+	}
+	return path
+}
+
+// template_has_userinfo reports whether the template's shape carries a
+// literal "@" between tokens, as "{user}@{host}" does.
+func template_has_userinfo(t template) bool {
+	for _, s := range t.segs {
+		if s.token == "" && strings.Contains(s.literal, "@") {
+			return true
+		}
+	}
+	return false
 }
 
 func split_url(raw string) (scheme, path, query string, ok bool) {
@@ -565,5 +596,35 @@ func (e *engine) Mask_url(raw string) string {
 	}
 	svc := e.services[idx]
 	values, lists := normalized_values(svc, in)
-	return assemble(svc, t, scheme, values, lists, clean_query(in.Query), true, false)
+	return mask_userinfo(assemble(svc, t, scheme, values, lists, clean_query(in.Query), true, false))
+}
+
+// mask_userinfo hides the credentials in a URL's authority: everything
+// between the first ":" and the "@" is masked, and a lone userinfo entirely.
+// Template matching can still mistake "user:password" for a single non-secret
+// token, or a service may leave its userinfo field unmarked as a secret, so
+// the preview must not trust the match alone. Colons are escaped in values
+// that sit beside a ":" separator, so a literal ":" here is a real separator.
+func mask_userinfo(masked string) string {
+	sep := strings.Index(masked, "://")
+	if sep < 0 {
+		return masked
+	}
+	rest := masked[sep+3:]
+	end := strings.IndexAny(rest, "/?")
+	authority, tail := rest, ""
+	if end >= 0 {
+		authority, tail = rest[:end], rest[end:]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return masked
+	}
+	userinfo := authority[:at]
+	if colon := strings.IndexByte(userinfo, ':'); colon >= 0 {
+		userinfo = userinfo[:colon+1] + mask_text
+	} else {
+		userinfo = mask_text
+	}
+	return masked[:sep+3] + userinfo + authority[at:] + tail
 }
