@@ -68,7 +68,9 @@ jobs:
 
       - name: Build the Linux desktop binary
         working-directory: desktop
-        run: go build -o "$RUNNER_TEMP/ymm" ./cmd/ymm
+        # buildvcs=false: the container's git ownership makes VCS stamping
+        # fail, and this check only cares about the imported symbols.
+        run: go build -buildvcs=false -o "$RUNNER_TEMP/ymm" ./cmd/ymm
 
       - name: Check the highest imported glibc symbol version
         run: |
