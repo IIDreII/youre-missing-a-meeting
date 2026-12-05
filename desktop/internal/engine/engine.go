@@ -93,6 +93,13 @@ type Engine struct {
 	snoozed       map[string]time.Time // Meeting.Key() → remind again at
 	snooze_file   string               // path for persistent snooze state; "" = no persistence
 	agendaSentDay int                  // day-of-year when daily agenda was last sent
+	// now_fn is the wall clock the engine reasons with; tests replace it to
+	// make the clock jump the way a machine waking from sleep does.
+	now_fn func() time.Time
+	// agenda_step caps how long one wait of the daily agenda may last. Long
+	// timers follow the monotonic clock, which does not advance while the
+	// machine is suspended, so the wall clock is re-checked this often.
+	agenda_step time.Duration
 
 	// Change alerts. Loop goroutine only.
 	snapshots       map[string]calendar.Snapshot // calendar_fingerprint → last view
@@ -114,6 +121,8 @@ func New(settings config.Settings, state *calendar.State, notify NotifyFunc, sno
 		wake:        make(chan struct{}, 1),
 		snoozed:     make(map[string]time.Time),
 		snooze_file: snooze_file,
+		now_fn:      time.Now,
+		agenda_step: time.Minute,
 		snapshots:   make(map[string]calendar.Snapshot),
 	}
 	e.loc.Store(config.ResolveLocation(settings.Timezone))
@@ -207,7 +216,12 @@ func (e *Engine) Location() *time.Location {
 
 // Now returns the current time in the engine's display zone. Use it rather
 // than time.Now wherever the wall clock is shown or compared by day.
-func (e *Engine) Now() time.Time { return time.Now().In(e.Location()) }
+func (e *Engine) Now() time.Time {
+	if e.now_fn == nil {
+		return time.Now().In(e.Location())
+	}
+	return e.now_fn().In(e.Location())
+}
 
 // set_location switches the display zone. The meetings already held move to
 // the new zone at once; the parse cache is dropped because floating and
@@ -656,28 +670,47 @@ func (e *Engine) LastFetch() time.Time {
 	return e.last_fetch
 }
 
-// run_daily_agenda sends a morning digest of today's meetings at the configured time.
+// run_daily_agenda sends a morning digest of today's meetings at the
+// configured time.
+//
+// The wait is broken into short steps and the wall clock is re-checked each
+// step: one timer for the whole wait follows the monotonic clock, which does
+// not advance while the machine is suspended, so after a long sleep the
+// agenda would arrive late, list a day that is long gone, or never arrive.
 func (e *Engine) run_daily_agenda(ctx context.Context) {
 	for {
 		fire_at := next_agenda_fire(e.Now(), e.settings.DailyAgendaTime)
-		timer := time.NewTimer(time.Until(fire_at))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
+		for {
+			now := e.Now()
+			if !now.Before(fire_at) {
+				break
+			}
+			step := fire_at.Sub(now)
+			if step > e.agenda_step {
+				step = e.agenda_step
+			}
+			timer := time.NewTimer(step)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 		}
 
+		// Fire for the current day, never for the stale fire_at: the machine
+		// may have slept through several days since the wait was armed.
+		now := e.Now()
 		// Guard against double-fire within the same day.
-		if e.agendaSentDay == fire_at.YearDay() {
+		if e.agendaSentDay == now.YearDay() {
 			continue
 		}
-		e.agendaSentDay = fire_at.YearDay()
+		e.agendaSentDay = now.YearDay()
 
-		if e.paused_at(e.Now()) || !e.settings.DesktopNotifications || e.notify == nil {
+		if e.paused_at(now) || !e.settings.DesktopNotifications || e.notify == nil {
 			continue
 		}
-		today := e.agenda_meetings(fire_at)
+		today := e.agenda_meetings(now)
 		if len(today) == 0 {
 			continue
 		}

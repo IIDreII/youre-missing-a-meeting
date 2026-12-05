@@ -59,6 +59,13 @@ type WebhookConfig struct {
 }
 
 // Settings holds the full application configuration.
+// MaxCheckIntervalSeconds is the largest check interval Validate accepts. A
+// longer wait follows the monotonic clock, which does not advance while the
+// machine is suspended, so reminders would wait out the sleep.
+const MaxCheckIntervalSeconds = 3600
+
+// Settings holds what the engine needs. It comes from the .env file and
+// OUTLOOK_ALERTS_* variables.
 type Settings struct {
 	Calendars            []CalendarConfig
 	Webhooks             []WebhookConfig
