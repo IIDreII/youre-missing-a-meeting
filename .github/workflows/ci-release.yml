@@ -73,6 +73,7 @@ jobs:
         run: go build -buildvcs=false -o "$RUNNER_TEMP/ymm" ./cmd/ymm
 
       - name: Check the highest imported glibc symbol version
+        shell: bash
         run: |
           set -euo pipefail
           highest=$(objdump -T "$RUNNER_TEMP/ymm" \
