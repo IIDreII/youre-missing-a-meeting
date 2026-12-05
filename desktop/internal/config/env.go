@@ -26,7 +26,17 @@ type EnvFile struct {
 
 func parseEnvFile(r io.Reader) (*EnvFile, error) {
 	f := &EnvFile{}
-	scanner := bufio.NewScanner(r)
+	// A UTF-8 byte order mark would become part of the first key, so a file
+	// saved by PowerShell 5.1 (-Encoding UTF8) would load with no first
+	// calendar. Strip it.
+	buffered := bufio.NewReader(r)
+	if head, _ := buffered.Peek(3); string(head) == "\xEF\xBB\xBF" {
+		_, _ = buffered.Discard(3)
+	}
+	scanner := bufio.NewScanner(buffered)
+	// Hand-edited files can hold long lines; the limit matches what the
+	// start-up error message says (1 MB).
+	scanner.Buffer(make([]byte, 0, 64*1024), maxEnvLineBytes)
 	for scanner.Scan() {
 		raw := scanner.Text()
 		trimmed := strings.TrimSpace(raw)
@@ -65,8 +75,9 @@ func unquoteEnvValue(v string) string {
 }
 
 var (
-	envEscaper   = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
-	envUnescaper = strings.NewReplacer(`\\`, `\`, `\"`, `"`)
+	envEscaper    = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	envUnescaper  = strings.NewReplacer(`\\`, `\`, `\"`, `"`)
+	envLineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
 )
 
 func (f *EnvFile) get(key string) string {
@@ -78,8 +89,12 @@ func (f *EnvFile) get(key string) string {
 	return ""
 }
 
-// set updates an existing key or appends a new one.
+// set updates an existing key or appends a new one. CR and LF are replaced
+// with a single space (a \r\n pair counts as one break): a value is one
+// line, and an embedded newline would write extra keys into the file
+// (imported or programmatic input can hold them).
 func (f *EnvFile) set(key, value string) {
+	value = envLineBreaks.Replace(value)
 	for i := range f.lines {
 		if f.lines[i].key == key {
 			f.lines[i].value = value
@@ -121,9 +136,22 @@ func (f *EnvFile) writeTo(w io.Writer) error {
 	return nil
 }
 
+// maxEnvLineBytes is the longest .env line the parser accepts. It matches
+// what the start-up error message says (1 MB).
+const maxEnvLineBytes = 1 << 20
+
+// maxListEntries is how many calendars and webhooks the numbered .env keys
+// hold; it is the ceiling the read loop and Validate agree on.
+const maxListEntries = 20
+
 // saveAtomic writes the file to a temp path in the same directory, then
 // renames it over the destination so a crash mid-write cannot corrupt it.
 func (f *EnvFile) saveAtomic(path string) error {
+	// A .env may be a symlink into a managed location (dotfiles): replace
+	// the target, not the link. A missing file leaves path alone.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".env.tmp.*")
 	if err != nil {
@@ -136,6 +164,11 @@ func (f *EnvFile) saveAtomic(path string) error {
 	}()
 	if err = f.writeTo(tmp); err != nil {
 		return fmt.Errorf("write temp: %w", err)
+	}
+	// Flush before the rename, or a crash right after it could leave the new
+	// directory entry pointing at a block that was never written.
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("sync temp: %w", err)
 	}
 	if err = tmp.Close(); err != nil {
 		return fmt.Errorf("close temp: %w", err)
@@ -326,7 +359,7 @@ func settingsFromEnv(ef *EnvFile) Settings {
 		"OUTLOOK_ALERTS_WEBHOOK_CALENDARS",
 	)
 
-	for n := 2; n <= 20; n++ {
+	for n := 2; n <= maxListEntries; n++ {
 		addCalendar(calendar_keys(n))
 		wp := fmt.Sprintf("OUTLOOK_ALERTS_WEBHOOK_%d_", n)
 		addWebhook(wp+"URL", wp+"FORMAT", wp+"HEADERS", wp+"CALENDARS")

@@ -70,6 +70,12 @@ func Validate(s Settings) []error {
 		}
 	}
 
+	if len(s.Calendars) > maxListEntries {
+		add("at most %d calendars are supported (numbered keys go up to %d)", maxListEntries, maxListEntries)
+	}
+	if len(s.Webhooks) > maxListEntries {
+		add("at most %d webhooks are supported (numbered keys go up to %d)", maxListEntries, maxListEntries)
+	}
 	if s.CheckIntervalSeconds < 10 {
 		add("check_interval must be at least 10 seconds")
 	}

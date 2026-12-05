@@ -1,14 +1,20 @@
 # Headless reminders: webhooks only, no desktop. Put your settings in a .env
 # file next to this one (same OUTLOOK_ALERTS_* keys the desktop app writes),
 # then: docker compose up -d
+#
+# The .env is mounted and read by ymmd itself (--config) rather than passed
+# through env_file: compose would interpolate $VAR in values, mangling
+# passwords that contain a dollar sign. Read by ymmd inside the container,
+# every value is taken literally, exactly as the desktop app reads it.
 services:
   ymmd:
     image: ghcr.io/dirtybirthdaycake/ymmd:latest
     restart: unless-stopped
-    env_file: .env
+    command: ["--config", "/settings/.env"]
     environment:
       TZ: ${TZ:-UTC}
     volumes:
+      - ./.env:/settings/.env:ro
       - ymmd-state:/state
     ports:
       - "127.0.0.1:8080:8080"
