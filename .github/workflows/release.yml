@@ -59,11 +59,12 @@ jobs:
       image: ubuntu:22.04
     timeout-minutes: 60
     steps:
-      - name: Install git for checkout and the Linux GL/X11/tray deps + mingw for the Windows cross-build
+      - name: Install git, a native C compiler with pkg-config, the Linux GL/X11/tray deps and mingw for the Windows cross-build
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git \
+            gcc pkg-config libglib2.0-dev \
             libgl1-mesa-dev xorg-dev \
             libayatana-appindicator3-dev \
             gcc-mingw-w64-x86-64

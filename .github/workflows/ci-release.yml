@@ -50,11 +50,12 @@ jobs:
       image: ubuntu:22.04
     timeout-minutes: 30
     steps:
-      - name: Install git, the Linux build dependencies and binutils
+      - name: Install git, a native C compiler with pkg-config, the Linux build dependencies and binutils
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git \
+            gcc pkg-config libglib2.0-dev \
             libgl1-mesa-dev xorg-dev libayatana-appindicator3-dev \
             binutils
 
