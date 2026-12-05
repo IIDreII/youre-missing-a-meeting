@@ -114,6 +114,24 @@ func TestValidate_ListCountCaps(t *testing.T) {
 	}
 }
 
+// A very long interval would follow the monotonic clock and sit out a
+// suspend, delaying every reminder by the sleep (#191).
+func TestValidate_CheckIntervalTooHigh(t *testing.T) {
+	s := valid_settings()
+	s.CheckIntervalSeconds = MaxCheckIntervalSeconds
+	if errs := Validate(s); len(errs) != 0 {
+		t.Errorf("%d seconds must be accepted, got %v", MaxCheckIntervalSeconds, errs)
+	}
+	s.CheckIntervalSeconds = MaxCheckIntervalSeconds + 1
+	errs := Validate(s)
+	if len(errs) == 0 {
+		t.Error("expected error for a check interval above the maximum")
+	}
+	if !strings.Contains(errs[0].Error(), "at most") {
+		t.Errorf("error should state the maximum, got %v", errs[0])
+	}
+}
+
 func TestValidate_NegativeLateWindow(t *testing.T) {
 	s := valid_settings()
 	s.LateWindowMinutes = -1

@@ -16,6 +16,10 @@ import (
 	"os/signal"
 	"syscall"
 
+	// The embedded zone database answers time.LoadLocation on hosts without
+	// zoneinfo on disk, such as Windows or a scratch container (#197).
+	_ "time/tzdata"
+
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/headless"
 )
 

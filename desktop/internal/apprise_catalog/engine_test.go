@@ -160,7 +160,7 @@ func TestBuild_Problems(t *testing.T) {
 		{"bad int", "alpha", Input{Values: map[string]string{"user": "u", "password": "p", "host": "h", "port": "x", "token": "t", "mode": "fast"}}, nil, []string{"port"}, nil, "alpha://u:****@h:x/****?mode=fast"},
 		{"int out of range", "alpha", Input{Values: map[string]string{"user": "u", "password": "p", "host": "h", "port": "70000", "token": "t", "mode": "fast"}}, nil, []string{"port"}, nil, "alpha://u:****@h:70000/****?mode=fast"},
 		{"bad choice", "alpha", Input{Values: map[string]string{"user": "u", "password": "p", "host": "h", "port": "1", "token": "t", "mode": "warp"}}, nil, []string{"mode"}, nil, "alpha://u:****@h:1/****?mode=warp"},
-		{"partial fields pick the template that can use them", "alpha", Input{Values: map[string]string{"host": "h", "token": "t", "user": "u"}}, []string{"password", "port", "mode"}, nil, nil, "alpha://u:{password}@h:{port}/****?mode={mode}"},
+		{"partial fields pick the template that can use them", "alpha", Input{Values: map[string]string{"host": "h", "token": "t", "user": "u"}}, []string{"password", "port", "mode"}, nil, nil, "alpha://u:****@h:{port}/****?mode={mode}"},
 		{"fields that do not combine", "alpha", Input{Values: map[string]string{"host": "h", "token": "t", "path": "/p", "mode": "fast"}}, nil, []string{"mode"}, nil, "alpha://h/p/****"},
 		{"pattern is only a warning", "zeta", Input{Values: map[string]string{"token": "nope"}}, nil, nil, []string{"token"}, "zeta://****"},
 	}

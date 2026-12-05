@@ -90,22 +90,26 @@ func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
 // that can never succeed (an unsupported URL scheme, a cancelled context) are
 // not transient.
 func isTransientNetworkError(err error) bool {
+	// Transport failures arrive unwrapped because doSend strips the *url.Error
+	// that would carry the URL, but tolerate either shape.
 	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	if err == nil {
 		return false
 	}
-	inner := urlErr.Err
-	if errors.Is(inner, context.Canceled) {
+	if errors.Is(err, context.Canceled) {
 		return false
 	}
-	if errors.Is(inner, io.EOF) || errors.Is(inner, io.ErrUnexpectedEOF) ||
-		strings.Contains(inner.Error(), "server closed idle connection") {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.Contains(err.Error(), "server closed idle connection") {
 		// The server or a proxy closed the connection before responding.
 		// net/http reports the latter with an unexported error value.
 		return true
 	}
 	var netErr net.Error
-	return errors.As(inner, &netErr)
+	return errors.As(err, &netErr)
 }
 
 func doSend(ctx context.Context, client *http.Client, cfg config.WebhookConfig, payload []byte) error {
@@ -121,6 +125,12 @@ func doSend(ctx context.Context, client *http.Client, cfg config.WebhookConfig, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
+		// The error for an unparsable URL embeds the URL, which may carry a
+		// token, so report only why it could not be parsed.
+		var url_err *url.Error
+		if errors.As(err, &url_err) {
+			return fmt.Errorf("build request: %w", url_err.Err)
+		}
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -130,6 +140,12 @@ func doSend(ctx context.Context, client *http.Client, cfg config.WebhookConfig, 
 
 	resp, err := client.Do(req)
 	if err != nil {
+		// A *url.Error prints the full URL, which may carry a token, so
+		// report only the underlying cause.
+		var url_err *url.Error
+		if errors.As(err, &url_err) {
+			return url_err.Err
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -172,6 +188,12 @@ func asHTTPError(err error, out **httpError) bool {
 func ntfyRequest(topicURL string, payload []byte) (string, []byte, error) {
 	u, err := url.Parse(topicURL)
 	if err != nil {
+		// The error embeds the URL, which may carry a token, so report only
+		// the underlying cause.
+		var url_err *url.Error
+		if errors.As(err, &url_err) {
+			return "", nil, fmt.Errorf("ntfy URL: %w", url_err.Err)
+		}
 		return "", nil, fmt.Errorf("ntfy URL: %w", err)
 	}
 	path := strings.TrimRight(u.Path, "/")

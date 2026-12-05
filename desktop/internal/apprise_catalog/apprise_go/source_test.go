@@ -189,6 +189,82 @@ func TestSnapshot_EveryTemplateParses(t *testing.T) {
 	}
 }
 
+// Masking must never show a password or a token, whatever template matched:
+// every template of every service is filled with a distinct canary per field
+// and the masked preview must hide every secret field's canary (#192).
+func TestSnapshot_MaskedURLsHideEverySecret(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, svc := range c.Services() {
+		for _, tmpl := range svc.Templates {
+			in := apprise_catalog.Input{Values: map[string]string{apprise_catalog.Scheme_field: svc.Schemes[0]}}
+			secret_canaries := map[string]string{}
+			for _, f := range svc.Fields {
+				if f.Name == apprise_catalog.Scheme_field {
+					continue
+				}
+				in.Values[f.Name] = "v_" + f.Name
+				if f.Secret {
+					secret_canaries[f.Name] = "v_" + f.Name
+				}
+			}
+			res, err := c.Build_url(svc.ID, in)
+			if err != nil {
+				t.Fatalf("%s: %v", svc.ID, err)
+			}
+			if res.Masked == "" {
+				t.Fatalf("%s: %q: no masked preview", svc.ID, tmpl)
+			}
+			for name, canary := range secret_canaries {
+				if strings.Contains(res.Masked, canary) {
+					t.Errorf("%s: %q: masked preview %q shows secret field %s", svc.ID, tmpl, res.Masked, name)
+				}
+			}
+		}
+	}
+}
+
+// The four user:password shapes from the review that used to leak the
+// password through a non-secret token, or a lone token userinfo.
+func TestMask_UsernamePasswordURLs(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"apprise://bob:hunter2@host.example/tok123": "apprise://bob:****@host.example/****",
+		"ntfy://bob:hunter2@ntfy.example/topic":     "ntfy://bob:****@ntfy.example/topic",
+		"mailto://bob:hunter2@gmail.com":            "mailto://bob:****@gmail.com",
+		"ntfy://tk_secrettoken@ntfy.example/topic":  "ntfy://****@ntfy.example/topic",
+	}
+	for raw, want := range cases {
+		got := c.Mask_url(raw)
+		if got != want {
+			t.Errorf("Mask_url(%q) = %q, want %q", raw, got, want)
+		}
+		if strings.Contains(got, "hunter2") || strings.Contains(got, "tk_secrettoken") {
+			t.Errorf("Mask_url(%q) = %q leaks a credential", raw, got)
+		}
+	}
+}
+
+// A user:password URL parses back into the two separate fields.
+func TestParse_URLSplitsUserPassword(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := c.Parse_url("apprise://bob:hunter2@host.example/tok123")
+	if !ok || p.Service_id != "apprise" {
+		t.Fatalf("parse = %+v, %v", p, ok)
+	}
+	if p.Input.Values["user"] != "bob" || p.Input.Values["password"] != "hunter2" || p.Input.Values["token"] != "tok123" {
+		t.Errorf("values = %+v, want user, password and token split", p.Input.Values)
+	}
+}
+
 // services.json is what "go generate" writes: a JSON array, one service per line.
 func TestSnapshot_IsPrettyOneServicePerLine(t *testing.T) {
 	data, err := os.ReadFile("services.json")

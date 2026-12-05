@@ -79,6 +79,9 @@ func Validate(s Settings) []error {
 	if s.CheckIntervalSeconds < 10 {
 		add("check_interval must be at least 10 seconds")
 	}
+	if s.CheckIntervalSeconds > MaxCheckIntervalSeconds {
+		add("check_interval must be at most %d seconds: a longer wait follows the monotonic clock and would sit out a suspend, delaying every reminder by the sleep", MaxCheckIntervalSeconds)
+	}
 	if s.LateWindowMinutes < 0 {
 		add("late_window_minutes must not be negative")
 	}
