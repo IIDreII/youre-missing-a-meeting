@@ -57,6 +57,32 @@ func TestMask_URLLoneUserinfoSecretWithoutSecretField(t *testing.T) {
 	}
 }
 
+// A "@" between path tokens is not a userinfo: such a template still parses
+// a URL whose authority carries no "@" (the pushed shape that the first
+// version of the guard broke).
+func TestParse_PathAtTemplateStillParses(t *testing.T) {
+	src := &fake_source{services: []Service{{
+		ID: "pathat", Name: "PathAt", Schemes: []string{"pathat"},
+		Templates: []string{"{schema}://{app_key}/{app_secret}@{targets}"},
+		Fields: []Field{
+			{Name: "app_key", Label: "Key", Type: Type_text},
+			{Name: "app_secret", Label: "Secret", Type: Type_text, Secret: true},
+			{Name: "targets", Label: "Targets", Type: Type_text},
+		},
+	}}}
+	c, err := New(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := c.Parse_url("pathat://x1/x2@x3")
+	if !ok {
+		t.Fatal("a path-@ template must still parse a URL without an authority userinfo")
+	}
+	if p.Input.Values["app_key"] != "x1" || p.Input.Values["app_secret"] != "x2" || p.Input.Values["targets"] != "x3" {
+		t.Errorf("parse = %+v", p.Input.Values)
+	}
+}
+
 // Build_url's preview obeys the same rule when the form holds a
 // user:password-shaped value in a field the template shows unmasked.
 func TestBuild_URLMaskedPreviewHidesUserinfoPassword(t *testing.T) {

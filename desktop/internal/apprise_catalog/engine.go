@@ -496,13 +496,25 @@ func authority_of(path string) string {
 	return path
 }
 
-// template_has_userinfo reports whether the template's shape carries a
-// literal "@" between tokens, as "{user}@{host}" does.
+// template_has_userinfo reports whether the template places a literal "@"
+// in the authority — before any "/", as "{user}@{host}" does. A "@" between
+// later path tokens, as in "{secret}@{targets}", is not a userinfo.
 func template_has_userinfo(t template) bool {
 	for _, s := range t.segs {
-		if s.token == "" && strings.Contains(s.literal, "@") {
-			return true
+		if s.token != "" {
+			continue
 		}
+		at := strings.IndexByte(s.literal, '@')
+		if at < 0 {
+			if strings.IndexByte(s.literal, '/') >= 0 {
+				return false // the authority ended before any "@"
+			}
+			continue
+		}
+		if strings.IndexByte(s.literal[:at], '/') >= 0 {
+			return false
+		}
+		return true
 	}
 	return false
 }
