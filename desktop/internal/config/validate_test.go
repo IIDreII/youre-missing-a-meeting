@@ -86,6 +86,34 @@ func TestValidate_CheckIntervalTooLow(t *testing.T) {
 	}
 }
 
+// The numbered .env keys hold at most 20 entries, so saving more would
+// silently drop the rest on the next load (#209).
+func TestValidate_ListCountCaps(t *testing.T) {
+	s := valid_settings()
+	for i := 0; i < maxListEntries-1; i++ { // valid_settings already has one
+		s.Calendars = append(s.Calendars, CalendarConfig{URL: "https://example.com/cal.ics", ReminderMinutes: []int{5}})
+	}
+	if errs := Validate(s); len(errs) != 0 {
+		t.Errorf("%d calendars must be accepted, got %v", maxListEntries, errs)
+	}
+	s.Calendars = append(s.Calendars, CalendarConfig{URL: "https://example.com/cal.ics", ReminderMinutes: []int{5}})
+	if errs := Validate(s); len(errs) == 0 || !strings.Contains(errs[0].Error(), "at most 20 calendars") {
+		t.Errorf("want a calendar count cap error, got %v", errs)
+	}
+
+	w := valid_settings()
+	for i := 0; i < maxListEntries; i++ {
+		w.Webhooks = append(w.Webhooks, WebhookConfig{URL: "https://example.com/hook", Format: FormatJSON})
+	}
+	if errs := Validate(w); len(errs) != 0 {
+		t.Errorf("%d webhooks must be accepted, got %v", maxListEntries, errs)
+	}
+	w.Webhooks = append(w.Webhooks, WebhookConfig{URL: "https://example.com/hook", Format: FormatJSON})
+	if errs := Validate(w); len(errs) == 0 || !strings.Contains(errs[0].Error(), "at most 20 webhooks") {
+		t.Errorf("want a webhook count cap error, got %v", errs)
+	}
+}
+
 // A very long interval would follow the monotonic clock and sit out a
 // suspend, delaying every reminder by the sleep (#191).
 func TestValidate_CheckIntervalTooHigh(t *testing.T) {
