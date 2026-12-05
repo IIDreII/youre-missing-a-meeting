@@ -12,31 +12,46 @@ const appName = "youre-missing-a-meeting"
 
 // FindEnvFile returns the path to the .env file.
 // Search order:
-//  1. Next to the executable
-//  2. Current working directory
-//  3. OS user-settings directory (created if necessary)
+//  1. The OS user-settings directory, when it already has a file
+//  2. Next to the executable
+//  3. Current working directory
+//  4. OS user-settings directory (created if necessary)
 //
-// A file found in 1 or 2 whose folder cannot be written to (for example a
+// A file in 2 or 3 is only picked up when it actually looks like a settings
+// file for this app (#190): starting ymm in a project directory must not
+// load that project's unrelated .env, and must never write feed and webhook
+// credentials into it. When the user-settings folder already has a file, it
+// wins over anything found elsewhere.
+//
+// A file found in 2 or 3 whose folder cannot be written to (for example a
 // .env next to ymm.exe in Program Files) is copied to the user-settings
 // directory once, and that copy is returned so settings can be saved.
 func FindEnvFile() (string, error) {
-	// 1. Next to the executable
+	// 1. The user settings folder wins when it already has a file.
+	if dir, err := settingsDir(); err == nil {
+		candidate := filepath.Join(dir, envFileName)
+		if _, err = os.Stat(candidate); err == nil {
+			return candidate, nil
+		}
+	}
+
+	// 2. Next to the executable (portable installs)
 	if exe, err := os.Executable(); err == nil {
 		candidate := filepath.Join(filepath.Dir(exe), envFileName)
-		if _, err = os.Stat(candidate); err == nil {
+		if looksLikeSettings(candidate) {
 			return writableEnvFile(candidate)
 		}
 	}
 
-	// 2. Current working directory
+	// 3. Current working directory
 	if cwd, err := os.Getwd(); err == nil {
 		candidate := filepath.Join(cwd, envFileName)
-		if _, err = os.Stat(candidate); err == nil {
+		if looksLikeSettings(candidate) {
 			return writableEnvFile(candidate)
 		}
 	}
 
-	// 3. OS settings dir (create it if needed)
+	// 4. OS settings dir (create it if needed)
 	dir, err := settingsDir()
 	if err != nil {
 		return "", err
@@ -45,6 +60,21 @@ func FindEnvFile() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, envFileName), nil
+}
+
+// looksLikeSettings reports whether the file exists and sets at least one
+// OUTLOOK_ALERTS_* key, i.e. whether it is a settings file for this app.
+func looksLikeSettings(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	ef, err := parseEnvFile(f)
+	if err != nil {
+		return false
+	}
+	return ef.HasSettings()
 }
 
 // dirWritable reports whether files can be created in dir. A variable so

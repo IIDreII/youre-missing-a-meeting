@@ -103,16 +103,17 @@ func TestSettingsDir_XDGFallback(t *testing.T) {
 	}
 }
 
-// TestFindEnvFile_FindsFileinCwd tests branch 2: a .env file in the current
-// working directory is found before falling back to the settings dir.
-func TestFindEnvFile_FindsFileinCwd(t *testing.T) {
+// TestFindEnvFile_FindsSettingsFileinCwd tests branch 3: a .env in the
+// current working directory that looks like a settings file for this app is
+// found before falling back to the settings dir.
+func TestFindEnvFile_FindsSettingsFileinCwd(t *testing.T) {
 	dir := t.TempDir()
 	setConfigDir(t, dir)
 
 	// Place a .env file in a separate temp dir and chdir into it.
 	cwd_dir := t.TempDir()
 	env_path := filepath.Join(cwd_dir, envFileName)
-	if err := os.WriteFile(env_path, []byte("# cwd test\n"), 0o600); err != nil {
+	if err := os.WriteFile(env_path, []byte("OUTLOOK_ALERTS_CALENDAR_URL=https://example.com/cal.ics\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,6 +141,97 @@ func TestFindEnvFile_FindsFileinCwd(t *testing.T) {
 	}
 	if got_real != want_real {
 		t.Errorf("FindEnvFile() = %q, want %q", got, env_path)
+	}
+}
+
+// A .env in the working directory that is not a settings file for this app
+// (a project's own .env) is ignored: the settings dir is used instead, so
+// starting ymm in any project directory neither loads foreign settings nor
+// writes credentials into the project's file (#190).
+func TestFindEnvFile_CwdEnvWithoutSettingsIsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	setConfigDir(t, dir)
+
+	cwd_dir := t.TempDir()
+	foreign := filepath.Join(cwd_dir, envFileName)
+	if err := os.WriteFile(foreign, []byte("# my project\nAPI_KEY=hunter2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+	if err = os.Chdir(cwd_dir); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := FindEnvFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(expectedSettingsDir(dir), envFileName)
+	if got != want {
+		t.Errorf("FindEnvFile() = %q, want the settings folder's %q", got, want)
+	}
+	if data, read_err := os.ReadFile(foreign); read_err != nil || string(data) != "# my project\nAPI_KEY=hunter2\n" {
+		t.Errorf("the project .env was touched: %q (%v)", data, read_err)
+	}
+}
+
+// When the user settings folder already holds a file, it wins over a
+// settings-looking .env in the working directory, and saving goes to the
+// user folder only (#190's done-when).
+func TestFindEnvFile_UserFolderWinsOverCwdEnv(t *testing.T) {
+	dir := t.TempDir()
+	setConfigDir(t, dir)
+	user_dir := expectedSettingsDir(dir)
+	if err := os.MkdirAll(user_dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	user_path := filepath.Join(user_dir, envFileName)
+	if err := os.WriteFile(user_path, []byte("OUTLOOK_ALERTS_CALENDAR_URL=https://user.example/me.ics\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cwd_dir := t.TempDir()
+	foreign := filepath.Join(cwd_dir, envFileName)
+	foreign_content := "OUTLOOK_ALERTS_CALENDAR_URL=https://project.example/cal.ics\n"
+	if err := os.WriteFile(foreign, []byte(foreign_content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+	if err = os.Chdir(cwd_dir); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := FindEnvFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != user_path {
+		t.Fatalf("FindEnvFile() = %q, want the user folder's %q", got, user_path)
+	}
+
+	// Saving writes to the user folder's file and never to the other one.
+	ef, s, load_err := LoadSettings(got)
+	if load_err != nil {
+		t.Fatal(load_err)
+	}
+	if s.Calendars[0].URL != "https://user.example/me.ics" {
+		t.Fatalf("loaded %q, want the user folder's settings", s.Calendars[0].URL)
+	}
+	if err = SaveSettings(ef, s, got); err != nil {
+		t.Fatal(err)
+	}
+	if data, read_err := os.ReadFile(foreign); read_err != nil || string(data) != foreign_content {
+		t.Errorf("the working directory's .env was written to: %q (%v)", data, read_err)
 	}
 }
 
