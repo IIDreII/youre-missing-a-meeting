@@ -147,6 +147,13 @@ Section "Install"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   Call migrate_legacy_install
+
+  ; Start the app when the install finishes. An in-app update runs this
+  ; script silently (/S), and starting the app here is what brings the new
+  ; version back after the updater quit the old one (#188). The installer
+  ; runs elevated; explorer starts the app with the logged-in user's token,
+  ; so it is not left running as administrator.
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP_EXE}"'
 SectionEnd
 
 Section "Uninstall"

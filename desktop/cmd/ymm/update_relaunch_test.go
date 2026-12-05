@@ -1,0 +1,51 @@
+package main
+
+import (
+	"errors"
+	"testing"
+)
+
+// An update attempt that did not happen must not leave the user with a quit
+// app: the current version is started again (#188).
+func TestRunUpdateRelaunch_FallsBackWhenInstallFails(t *testing.T) {
+	var restarted bool
+	err := run_update_relaunch(
+		func() error { return errors.New("ShellExecuteExW: canceled by the user") },
+		func() error { restarted = true; return nil },
+	)
+	if err != nil {
+		t.Fatalf("fallback restart failed: %v", err)
+	}
+	if !restarted {
+		t.Error("the current version was not started again")
+	}
+}
+
+// A successful install hands over to the installer, which starts the new
+// version; the current version must not be started on top of it.
+func TestRunUpdateRelaunch_SuccessDoesNotRestart(t *testing.T) {
+	restarted := false
+	err := run_update_relaunch(
+		func() error { return nil },
+		func() error { restarted = true; return nil },
+	)
+	if err != nil {
+		t.Fatalf("run_update_relaunch: %v", err)
+	}
+	if restarted {
+		t.Error("the current version was started although the installer succeeded")
+	}
+}
+
+// If even the fallback restart fails, the error must surface so the log
+// records why nothing is running.
+func TestRunUpdateRelaunch_RestartErrorSurfaces(t *testing.T) {
+	want := errors.New("exec: already started")
+	err := run_update_relaunch(
+		func() error { return errors.New("uac declined") },
+		func() error { return want },
+	)
+	if !errors.Is(err, want) {
+		t.Errorf("err = %v, want the restart error", err)
+	}
+}
