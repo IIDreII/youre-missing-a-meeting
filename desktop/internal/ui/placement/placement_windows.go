@@ -40,7 +40,37 @@ const (
 	dwmwcp_round               = 2
 )
 
-func place_native(ctx any) {
+// capture_native remembers where the pointer is and the work area of its
+// monitor.
+func capture_native(ctx any) (Anchor, bool) {
+	wc, ok := ctx.(driver.WindowsWindowContext)
+	if !ok || wc.HWND == 0 {
+		return Anchor{}, false
+	}
+	var pt win_point
+	if r, _, _ := proc_get_cursor_pos.Call(uintptr(unsafe.Pointer(&pt))); r == 0 {
+		return Anchor{}, false
+	}
+	// MonitorFromPoint takes the POINT by value, packed into one argument.
+	packed := uintptr(uint32(pt.x)) | uintptr(uint32(pt.y))<<32
+	mon, _, _ := proc_monitor_from_pt.Call(packed, monitor_default_to_nearest)
+	if mon == 0 {
+		return Anchor{}, false
+	}
+	info := monitor_info{size: uint32(unsafe.Sizeof(monitor_info{}))}
+	if r, _, _ := proc_get_monitor_info.Call(mon, uintptr(unsafe.Pointer(&info))); r == 0 {
+		return Anchor{}, false
+	}
+	return Anchor{
+		Pointer: Point{int(pt.x), int(pt.y)},
+		work:    rect{int(info.work.left), int(info.work.top), int(info.work.right), int(info.work.bottom)},
+	}, true
+}
+
+// place_native moves the window next to the anchor's pointer, from the size
+// it has now. It does not read the pointer again: it may have moved since
+// the window was anchored.
+func place_native(ctx any, a Anchor) {
 	wc, ok := ctx.(driver.WindowsWindowContext)
 	if !ok || wc.HWND == 0 {
 		return
@@ -52,25 +82,10 @@ func place_native(ctx any) {
 		proc_dwm_set_attr.Call(wc.HWND, dwmwa_corner_preference, uintptr(unsafe.Pointer(&pref)), 4)
 	}
 
-	var pt win_point
-	if r, _, _ := proc_get_cursor_pos.Call(uintptr(unsafe.Pointer(&pt))); r == 0 {
-		return
-	}
-	// MonitorFromPoint takes the POINT by value, packed into one argument.
-	packed := uintptr(uint32(pt.x)) | uintptr(uint32(pt.y))<<32
-	mon, _, _ := proc_monitor_from_pt.Call(packed, monitor_default_to_nearest)
-	if mon == 0 {
-		return
-	}
-	info := monitor_info{size: uint32(unsafe.Sizeof(monitor_info{}))}
-	if r, _, _ := proc_get_monitor_info.Call(mon, uintptr(unsafe.Pointer(&info))); r == 0 {
-		return
-	}
 	var wr win_rect
 	if r, _, _ := proc_get_window_rect.Call(wc.HWND, uintptr(unsafe.Pointer(&wr))); r == 0 {
 		return
 	}
-	work := rect{int(info.work.left), int(info.work.top), int(info.work.right), int(info.work.bottom)}
-	x, y := anchor(int(pt.x), int(pt.y), int(wr.right-wr.left), int(wr.bottom-wr.top), work)
+	x, y := anchor(a.Pointer.X, a.Pointer.Y, int(wr.right-wr.left), int(wr.bottom-wr.top), a.work)
 	proc_set_window_pos.Call(wc.HWND, 0, uintptr(x), uintptr(y), 0, 0, swp_no_size|swp_no_z_order|swp_no_activate)
 }
