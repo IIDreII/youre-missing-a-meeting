@@ -12,11 +12,18 @@ import (
 // StateFileName is the name of the sent-reminder log in the state directory.
 const StateFileName = "state.json"
 
+// statePruneAge is how long a sent reminder is kept. For an entry that
+// knows its meeting's start it counts from the start, which is past the
+// reminder's due time (start plus the late window, at most
+// config.MaxLateWindowMinutes); for one that does not, from when it was sent.
 const statePruneAge = 48 * time.Hour
 
 // stateEntry tracks one sent reminder.
 type stateEntry struct {
 	SentAt time.Time `json:"sent_at"`
+	// Start is when the meeting starts. Files written before it was
+	// recorded hold only SentAt; such entries are kept by SentAt alone.
+	Start time.Time `json:"start"`
 }
 
 // State tracks which reminders have already been delivered so a restart
@@ -58,26 +65,37 @@ func (s *State) HasSent(uid string, minutesBefore int) bool {
 	return ok
 }
 
-// MarkSent records that the reminder was sent and flushes to disk.
-func (s *State) MarkSent(uid string, minutesBefore int) error {
+// MarkSent records that the reminder for the occurrence key (Meeting.Key())
+// of a meeting starting at start was sent at now, and flushes to disk.
+func (s *State) MarkSent(key string, start time.Time, minutesBefore int, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries[stateKey(uid, minutesBefore)] = stateEntry{SentAt: time.Now()}
+	s.entries[stateKey(key, minutesBefore)] = stateEntry{SentAt: now, Start: start}
 	return s.save()
 }
 
-// Prune removes entries older than statePruneAge and saves.
-func (s *State) Prune() error {
+// Prune removes the entries whose reminder can no longer be due at now and
+// saves.
+func (s *State) Prune(now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.prune(time.Now())
+	s.prune(now)
 	return s.save()
 }
 
+// prune drops the entries whose reminder can no longer be due at now.
 func (s *State) prune(now time.Time) {
-	cutoff := now.Add(-statePruneAge)
 	for k, v := range s.entries {
-		if v.SentAt.Before(cutoff) {
+		// A reminder stays due until the late window after its meeting
+		// starts, so an entry that knows the start is kept until
+		// statePruneAge after it. Going by SentAt alone forgot a reminder
+		// asked for more than two days ahead while it was still due, and
+		// it fired a second time (#195).
+		kept_from := v.Start
+		if kept_from.IsZero() {
+			kept_from = v.SentAt
+		}
+		if kept_from.Add(statePruneAge).Before(now) {
 			delete(s.entries, k)
 		}
 	}
