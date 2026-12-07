@@ -1,12 +1,172 @@
 package calendar
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
 )
+
+// write_state_file writes a state.json whose entries are given as raw JSON,
+// so tests can pin the on-disk format rather than reuse the marshaller.
+func write_state_file(t *testing.T, entries map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	body := "{"
+	for key, entry := range entries {
+		if len(body) > 1 {
+			body += ","
+		}
+		body += fmt.Sprintf("%q:%s", key, entry)
+	}
+	body += "}"
+	if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A reminder asked for further ahead than statePruneAge is due from its fire
+// time until its meeting starts. Its entry must live that long, not 48 hours
+// from when it was sent, or the reminder fires a second time (#195).
+func TestLoadState_KeepsEntryForMeetingStillAhead(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	start := now.Add(23 * time.Hour) // its 4320-minute reminder fell due 49 hours ago
+	key := (Meeting{UID: "far", Start: start}).Key()
+	dir := write_state_file(t, map[string]string{
+		key + "::4320": fmt.Sprintf(`{"sent_at":%q,"start":%q}`,
+			now.Add(-49*time.Hour).Format(time.RFC3339), start.Format(time.RFC3339)),
+	})
+
+	s, err := LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.HasSent(key, 4320) {
+		t.Error("a sent reminder was forgotten while its meeting is still 23 hours ahead")
+	}
+}
+
+// Once the meeting is long past, no late window can make the reminder due
+// again and the entry goes.
+func TestLoadState_DropsEntryForMeetingLongPast(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	start := now.Add(-49 * time.Hour)
+	key := (Meeting{UID: "past", Start: start}).Key()
+	dir := write_state_file(t, map[string]string{
+		key + "::5": fmt.Sprintf(`{"sent_at":%q,"start":%q}`,
+			now.Add(-time.Hour).Format(time.RFC3339), start.Format(time.RFC3339)),
+	})
+
+	s, err := LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.HasSent(key, 5) {
+		t.Error("an entry for a meeting that started 49 hours ago should be pruned on load")
+	}
+}
+
+// state.json files written before the meeting start was recorded hold only
+// sent_at; they must still load, and go by when they were sent.
+func TestLoadState_FileWithoutStart(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dir := write_state_file(t, map[string]string{
+		"fresh@1700000000::5": fmt.Sprintf(`{"sent_at":%q}`, now.Add(-time.Hour).Format(time.RFC3339)),
+		"stale@1700000000::5": fmt.Sprintf(`{"sent_at":%q}`, now.Add(-statePruneAge-time.Hour).Format(time.RFC3339)),
+	})
+
+	s, err := LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.HasSent("fresh@1700000000", 5) {
+		t.Error("an entry without a meeting start should load")
+	}
+	if s.HasSent("stale@1700000000", 5) {
+		t.Error("an entry without a meeting start should be pruned by sent_at")
+	}
+}
+
+// The done-when of #195 at the state level: a 4320-minute reminder is
+// recorded and the clock advances past 48 hours in steps; the entry survives
+// every prune and nothing is due again before the meeting.
+func TestPrune_LongLeadReminderStaysSent(t *testing.T) {
+	t0 := time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC)
+	start := t0.Add(72 * time.Hour) // the 4320-minute reminder falls due at t0
+	meetings := []Meeting{{UID: "far", Summary: "Offsite", Start: start, End: start.Add(time.Hour)}}
+	settings := config.Settings{
+		LateWindowMinutes: 10,
+		Calendars:         []config.CalendarConfig{{ReminderMinutes: []int{4320}}},
+	}
+	s, _ := LoadState(t.TempDir())
+	key := meetings[0].Key()
+	if err := s.MarkSent(key, start, 4320, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	for now := t0.Add(12 * time.Hour); now.Before(start); now = now.Add(12 * time.Hour) {
+		if err := s.Prune(now); err != nil {
+			t.Fatal(err)
+		}
+		if got := PendingReminders(meetings, now, settings, s.HasSent); len(got) != 0 {
+			t.Fatalf("the reminder is due again %v after it was sent: %+v", now.Sub(t0), got)
+		}
+	}
+
+	// Two days after the meeting it is forgotten, like any other entry.
+	if err := s.Prune(start.Add(statePruneAge + time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if s.HasSent(key, 4320) {
+		t.Error("the entry should be pruned once the meeting is two days past")
+	}
+}
+
+func TestPrune_Rules(t *testing.T) {
+	t0 := time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC)
+	hour := time.Hour
+	cases := []struct {
+		name  string
+		entry stateEntry
+		kept  bool
+	}{
+		// A reminder asked for further ahead than statePruneAge is sent long
+		// before its meeting; the entry must outlive the meeting (#195).
+		{"meeting still ahead, sent 49 h ago", stateEntry{SentAt: t0.Add(-49 * hour), Start: t0.Add(23 * hour)}, true},
+		{"meeting started 49 h ago, sent an hour ago", stateEntry{SentAt: t0.Add(-hour), Start: t0.Add(-49 * hour)}, false},
+		{"meeting started 47 h ago", stateEntry{SentAt: t0.Add(-50 * hour), Start: t0.Add(-47 * hour)}, true},
+		// Entries from files written before the start was recorded.
+		{"no start, sent 49 h ago", stateEntry{SentAt: t0.Add(-49 * hour)}, false},
+		{"no start, sent 47 h ago", stateEntry{SentAt: t0.Add(-47 * hour)}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := &State{
+				path:    filepath.Join(t.TempDir(), StateFileName),
+				entries: map[string]stateEntry{stateKey("m", 5): c.entry},
+			}
+			if err := s.Prune(t0); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.HasSent("m", 5); got != c.kept {
+				t.Errorf("entry kept = %t, want %t", got, c.kept)
+			}
+		})
+	}
+}
+
+// prune keeps an entry until statePruneAge after its meeting starts, which
+// only outlasts the reminder's due time while the late window is shorter.
+func TestStatePruneAge_ExceedsMaxLateWindow(t *testing.T) {
+	if late := config.MaxLateWindowMinutes * time.Minute; late >= statePruneAge {
+		t.Errorf("the late window may be %v, which outlives the %v a sent reminder is kept after its meeting starts", late, statePruneAge)
+	}
+}
 
 func TestLoadState_NewDir(t *testing.T) {
 	dir := t.TempDir()
@@ -33,8 +193,10 @@ func TestLoadState_MissingFile(t *testing.T) {
 func TestMarkSent_RoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := LoadState(dir)
+	now := time.Now()
+	start := now.Add(time.Hour)
 
-	if err := s.MarkSent("uid1", 5); err != nil {
+	if err := s.MarkSent("uid1", start, 5, now); err != nil {
 		t.Fatal(err)
 	}
 	if !s.HasSent("uid1", 5) {
@@ -51,7 +213,9 @@ func TestMarkSent_RoundTrip(t *testing.T) {
 func TestMarkSent_Persistence(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := LoadState(dir)
-	if err := s.MarkSent("uid1", 5); err != nil {
+	now := time.Now()
+	start := now.Add(time.Hour)
+	if err := s.MarkSent("uid1", start, 5, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -63,19 +227,19 @@ func TestMarkSent_Persistence(t *testing.T) {
 	if !s2.HasSent("uid1", 5) {
 		t.Error("state not persisted across reload")
 	}
+	if got := s2.entries[stateKey("uid1", 5)].Start; !got.Equal(start) {
+		t.Errorf("meeting start on disk = %v, want %v", got, start)
+	}
 }
 
 func TestPrune_RemovesOldEntries(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := LoadState(dir)
-	_ = s.MarkSent("old", 5)
+	now := time.Now()
+	// An entry from a file written before meeting starts were recorded.
+	_ = s.MarkSent("old", time.Time{}, 5, now.Add(-statePruneAge-time.Hour))
 
-	// Artificially age the entry beyond statePruneAge.
-	s.mu.Lock()
-	s.entries[stateKey("old", 5)] = stateEntry{SentAt: time.Now().Add(-statePruneAge - time.Hour)}
-	s.mu.Unlock()
-
-	if err := s.Prune(); err != nil {
+	if err := s.Prune(now); err != nil {
 		t.Fatal(err)
 	}
 	if s.HasSent("old", 5) {
@@ -86,9 +250,10 @@ func TestPrune_RemovesOldEntries(t *testing.T) {
 func TestPrune_KeepsRecentEntries(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := LoadState(dir)
-	_ = s.MarkSent("recent", 5)
+	now := time.Now()
+	_ = s.MarkSent("recent", now.Add(time.Hour), 5, now)
 
-	if err := s.Prune(); err != nil {
+	if err := s.Prune(now); err != nil {
 		t.Fatal(err)
 	}
 	if !s.HasSent("recent", 5) {
@@ -155,12 +320,7 @@ func TestStateKey(t *testing.T) {
 func TestLoadState_PrunesOnLoad(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := LoadState(dir)
-	_ = s.MarkSent("old", 5)
-
-	s.mu.Lock()
-	s.entries[stateKey("old", 5)] = stateEntry{SentAt: time.Now().Add(-statePruneAge - time.Hour)}
-	s.mu.Unlock()
-	_ = s.save()
+	_ = s.MarkSent("old", time.Time{}, 5, time.Now().Add(-statePruneAge-time.Hour))
 
 	s2, err := LoadState(dir)
 	if err != nil {

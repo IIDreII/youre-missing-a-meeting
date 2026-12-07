@@ -141,6 +141,21 @@ func TestValidate_NegativeLateWindow(t *testing.T) {
 	}
 }
 
+// The sent log forgets a reminder two days after its meeting starts. A late
+// window reaching that far would fire a forgotten reminder again (#195).
+func TestValidate_LateWindowTooHigh(t *testing.T) {
+	s := valid_settings()
+	s.LateWindowMinutes = MaxLateWindowMinutes
+	if errs := Validate(s); len(errs) != 0 {
+		t.Errorf("%d minutes must be accepted, got %v", MaxLateWindowMinutes, errs)
+	}
+	s.LateWindowMinutes = MaxLateWindowMinutes + 1
+	errs := Validate(s)
+	if len(errs) == 0 || !strings.Contains(errs[0].Error(), "at most") {
+		t.Errorf("want a late window cap error stating the maximum, got %v", errs)
+	}
+}
+
 func TestValidate_WebhookMissingURL(t *testing.T) {
 	s := valid_settings()
 	s.Webhooks = []WebhookConfig{{URL: "", Format: FormatJSON}}

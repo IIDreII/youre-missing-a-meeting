@@ -407,7 +407,7 @@ func (e *Engine) tick(ctx context.Context) {
 	e.dispatch_all(ctx, reminders)
 	e.fire_expired_snoozes(ctx, meetings, now)
 
-	if err = e.state.Prune(); err != nil {
+	if err = e.state.Prune(now); err != nil {
 		log.Printf("state prune: %v", err)
 	}
 }
@@ -548,10 +548,11 @@ func (e *Engine) dispatch_all(ctx context.Context, reminders []calendar.Reminder
 	}
 
 	// Record after sending so a crash mid-send doesn't suppress the reminder.
+	now := e.Now()
 	for _, r := range reminders {
 		key := r.Meeting.Key()
 		for _, mins := range append([]int{r.MinutesBefore}, r.Superseded...) {
-			if err := e.state.MarkSent(key, mins); err != nil {
+			if err := e.state.MarkSent(key, r.Meeting.Start, mins, now); err != nil {
 				log.Printf("mark sent: %v", err)
 			}
 		}

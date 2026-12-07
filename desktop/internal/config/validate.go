@@ -9,6 +9,11 @@ import (
 	apprise "github.com/unraid/apprise-go"
 )
 
+// MaxLateWindowMinutes is the largest late window Validate accepts. The
+// sent-reminder log forgets a reminder two days after its meeting starts,
+// and a window reaching that far would make a forgotten reminder due again.
+const MaxLateWindowMinutes = 24 * 60
+
 // Validate checks s and returns every problem found.
 // It never panics or returns early on first error.
 func Validate(s Settings) []error {
@@ -84,6 +89,9 @@ func Validate(s Settings) []error {
 	}
 	if s.LateWindowMinutes < 0 {
 		add("late_window_minutes must not be negative")
+	}
+	if s.LateWindowMinutes > MaxLateWindowMinutes {
+		add("late_window_minutes must be at most %d: a sent reminder is forgotten two days after its meeting starts, and a wider window would repeat it", MaxLateWindowMinutes)
 	}
 
 	if s.DailyAgendaEnabled {
