@@ -74,8 +74,14 @@ type Manager struct {
 	pop         *popover.Popover
 	pop_win     fyne.Window
 	pop_visible bool
+	pop_anchor  *placement.Anchor // where the visible popover was placed; nil while it is hidden
 	pop_hid_at  time.Time
 	pop_stop    chan struct{}
+	// near_pointer places the popover when it opens and at_anchor puts it
+	// back after a resize. Variables so tests can stand in for the window
+	// system.
+	near_pointer func(fyne.Window) *placement.Anchor
+	at_anchor    func(fyne.Window, placement.Anchor)
 }
 
 // New creates a Manager, sets the tray icon and builds the menu and popover.
@@ -122,6 +128,8 @@ func (m *Manager) setup_popover() {
 		}
 	})
 	m.pop_win = win
+	m.near_pointer = placement.NearPointer
+	m.at_anchor = placement.AtAnchor
 	m.fit_popover()
 
 	m.fyneApp.Lifecycle().SetOnExitedForeground(func() {
@@ -188,11 +196,19 @@ func (m *Manager) open_settings() {
 	}
 }
 
+// fit_popover is the popover's OnLayout callback, which runs on the Fyne
+// goroutine; Resize and the re-placement after it both need it there.
 func (m *Manager) fit_popover() {
 	if m.pop_win == nil {
 		return
 	}
 	m.pop_win.Resize(fyne.NewSize(popover.Width, m.pop.Height()))
+	// A resize keeps the top-left corner, so a popover that opened above the
+	// taskbar would grow under it. Put it back against the edge it was
+	// anchored to, from the size it has now.
+	if m.pop_anchor != nil {
+		m.at_anchor(m.pop_win, *m.pop_anchor)
+	}
 }
 
 func (m *Manager) toggle_popover() {
@@ -213,7 +229,7 @@ func (m *Manager) show_popover() {
 	m.pop.Update()
 	m.fit_popover()
 	m.pop_win.Show()
-	placement.NearPointer(m.pop_win)
+	m.pop_anchor = m.near_pointer(m.pop_win)
 	m.pop_win.RequestFocus()
 	m.pop_visible = true
 
@@ -242,6 +258,7 @@ func (m *Manager) hide_popover() {
 		return
 	}
 	m.pop_visible = false
+	m.pop_anchor = nil
 	if m.pop_stop != nil {
 		close(m.pop_stop)
 		m.pop_stop = nil

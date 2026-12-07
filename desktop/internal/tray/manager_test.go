@@ -12,6 +12,7 @@ import (
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/engine"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/placement"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/ui/theme"
 )
 
@@ -190,6 +191,75 @@ func TestManager_PopoverCallbacks(t *testing.T) {
 	bare.open_settings()
 	if bare.calendars() != nil {
 		t.Error("no calendars func means no calendars")
+	}
+}
+
+func TestManager_PopoverGrowsAgainstItsAnchor(t *testing.T) {
+	f := new_fake(t)
+	m := New(f, idle_engine(t), Options{})
+	// The test driver's windows have no native handle, so stand in for the
+	// window system and record where the popover is placed.
+	anchor := &placement.Anchor{Pointer: placement.Point{X: 1800, Y: 1060}}
+	placed := 0
+	var replaced []placement.Anchor
+	m.near_pointer = func(fyne.Window) *placement.Anchor { placed++; return anchor }
+	m.at_anchor = func(_ fyne.Window, a placement.Anchor) { replaced = append(replaced, a) }
+
+	// Before the first show there is no anchor to come back to.
+	m.fit_popover()
+	if m.pop_anchor != nil || placed != 0 || len(replaced) != 0 {
+		t.Fatalf("before the first show: anchor %v, placed %d times, replaced %v", m.pop_anchor, placed, replaced)
+	}
+
+	m.show_popover()
+	if placed != 1 || m.pop_anchor != anchor {
+		t.Fatalf("show: placed %d times, anchor %v", placed, m.pop_anchor)
+	}
+
+	// Pausing adds the banner and the duration chips, so the popover grows.
+	before := m.pop_win.Canvas().Size().Height
+	m.eng.PauseUntil(time.Now().Add(time.Hour))
+	m.pop.Update()
+	if h := m.pop_win.Canvas().Size().Height; h <= before {
+		t.Errorf("height = %v, want more than %v", h, before)
+	}
+	if len(replaced) != 1 || replaced[0] != *anchor {
+		t.Errorf("after growing: placed at %v, want the anchor %v", replaced, *anchor)
+	}
+	if placed != 1 {
+		t.Errorf("placed %d times; a height change must not capture a new anchor", placed)
+	}
+
+	// Resuming removes them again: back to the same anchor, still one capture.
+	m.show_popover() // already open: no new anchor either
+	m.eng.Resume()
+	m.pop.Update()
+	if h := m.pop_win.Canvas().Size().Height; h != before {
+		t.Errorf("height = %v, want %v back", h, before)
+	}
+	if placed != 1 || len(replaced) != 2 || replaced[1] != *anchor {
+		t.Errorf("after shrinking: placed %d times, placed at %v", placed, replaced)
+	}
+
+	// Once hidden, a height change only resizes.
+	m.hide_popover()
+	if m.pop_anchor != nil {
+		t.Errorf("anchor %v kept after hiding", m.pop_anchor)
+	}
+	m.eng.PauseUntil(time.Now().Add(time.Hour))
+	m.pop.Update()
+	if len(replaced) != 2 || placed != 1 {
+		t.Errorf("after hiding: placed %d times, replaced %v", placed, replaced)
+	}
+
+	// Reopening anchors afresh, at wherever the pointer is by then.
+	m.show_popover()
+	if placed != 2 || m.pop_anchor != anchor {
+		t.Fatalf("reopen: placed %d times, anchor %v", placed, m.pop_anchor)
+	}
+	m.pop.Update()
+	if len(replaced) != 3 || replaced[2] != *anchor {
+		t.Errorf("after reopening: replaced %v", replaced)
 	}
 }
 

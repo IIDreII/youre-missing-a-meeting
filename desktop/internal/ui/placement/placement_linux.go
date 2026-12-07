@@ -48,19 +48,16 @@ import "fyne.io/fyne/v2/driver"
 // does not report (X11 has no portable per-monitor work area).
 const linux_panel = 32
 
-func place_native(ctx any) {
+// capture_native remembers where the pointer is and the work area that
+// implies.
+func capture_native(ctx any) (Anchor, bool) {
 	xc, ok := ctx.(driver.X11WindowContext)
 	if !ok || xc.WindowHandle == 0 {
-		return
+		return Anchor{}, false
 	}
 	var px, py, sw, sh C.int
 	if C.ymm_pointer_and_screen(&px, &py, &sw, &sh) == 0 {
-		return
-	}
-	var w, h C.int
-	C.ymm_size(C.ulong(xc.WindowHandle), &w, &h)
-	if w == 0 || h == 0 {
-		return
+		return Anchor{}, false
 	}
 	// Treat a pointer within a panel's height of the edge as being on that
 	// panel, so the popover sits beside it rather than over it.
@@ -70,6 +67,22 @@ func place_native(ctx any) {
 	} else if int(py) < linux_panel {
 		work.top = linux_panel
 	}
-	x, y := anchor(int(px), int(py), int(w), int(h), work)
+	return Anchor{Pointer: Point{int(px), int(py)}, work: work}, true
+}
+
+// place_native moves the window next to the anchor's pointer, from the size
+// it has now. It does not read the pointer again: it may have moved since
+// the window was anchored.
+func place_native(ctx any, a Anchor) {
+	xc, ok := ctx.(driver.X11WindowContext)
+	if !ok || xc.WindowHandle == 0 {
+		return
+	}
+	var w, h C.int
+	C.ymm_size(C.ulong(xc.WindowHandle), &w, &h)
+	if w == 0 || h == 0 {
+		return
+	}
+	x, y := anchor(a.Pointer.X, a.Pointer.Y, int(w), int(h), a.work)
 	C.ymm_move(C.ulong(xc.WindowHandle), C.int(x), C.int(y))
 }

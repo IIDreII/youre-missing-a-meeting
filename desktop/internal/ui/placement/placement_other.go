@@ -2,5 +2,8 @@
 
 package placement
 
-// place_native does nothing where windows cannot be positioned (Wayland).
-func place_native(any) {}
+// capture_native and place_native do nothing where windows cannot be
+// positioned (Wayland): there is no anchor to come back to.
+func capture_native(any) (Anchor, bool) { return Anchor{}, false }
+
+func place_native(any, Anchor) {}
