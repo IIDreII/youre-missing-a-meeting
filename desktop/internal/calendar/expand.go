@@ -104,14 +104,6 @@ func expandRecurrencesIn(events []rawEvent, from, until time.Time) []rawEvent {
 }
 
 func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
-	r, err := rrule.StrToRRule(master.rrule)
-	if err != nil {
-		// Treat unparseable RRULE as a single event.
-		return []rawEvent{master}
-	}
-	r.DTStart(master.start)
-	until_in_zone(r, master.rrule, master.start.Location())
-
 	set := rrule.Set{}
 	if master.rrule != "" {
 		r, err := rrule.StrToRRule(master.rrule)
@@ -120,6 +112,7 @@ func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
 			return []rawEvent{master}
 		}
 		r.DTStart(master.start)
+		until_in_zone(r, master.rrule, master.start.Location())
 		set.RRule(r)
 	} else {
 		// No rule: the event happens at its start and on each RDATE (#206).
@@ -155,6 +148,21 @@ func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
 		out = append(out, occ)
 	}
 	return out
+}
+
+// all_day_days is the length of an all-day master in whole days, or 0 for a
+// timed event or one with no length, whose occurrences keep the master's
+// duration. The loop is bounded so a corrupt end date cannot hold up a
+// parse.
+func all_day_days(master rawEvent) int {
+	if !master.isAllDay || !master.end.After(master.start) {
+		return 0
+	}
+	days := 1
+	for day := master.start.AddDate(0, 0, 1); day.Before(master.end) && days < 3660; day = day.AddDate(0, 0, 1) {
+		days++
+	}
+	return days
 }
 
 // until_in_zone re-reads a floating UNTIL in loc, the zone of the master
