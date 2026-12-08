@@ -84,16 +84,34 @@ func TestDownload_VerifiesAgainstSignedManifest(t *testing.T) {
 	asset, _ := PickAsset(rel, "linux", "amd64")
 	dir := filepath.Join(t.TempDir(), "updates")
 	var last int64
-	path, err := Download(context.Background(), rel, asset, dir, func(done, total int64) { last = done })
+	dl, err := Download(context.Background(), rel, asset, dir, func(done, total int64) { last = done })
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(path)
+	got, _ := os.ReadFile(dl.Path)
 	if !bytes.Equal(got, payload) || last != int64(len(payload)) {
 		t.Errorf("downloaded %q, progress %d", got, last)
 	}
-	if filepath.Dir(path) != dir {
-		t.Errorf("saved to %s", path)
+	if filepath.Dir(dl.Path) != dir {
+		t.Errorf("saved to %s", dl.Path)
+	}
+	// The checksum the file was verified against travels with it, to be
+	// checked again before installing (#203).
+	if want := sha(payload); dl.SHA256 != want {
+		t.Errorf("verified checksum %q, want %q", dl.SHA256, want)
+	}
+}
+
+func TestFileSHA256(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update.zip")
+	if err := os.WriteFile(path, []byte("new ymm"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := file_sha256(path); err != nil || got != sha([]byte("new ymm")) {
+		t.Errorf("file_sha256 = %q, %v; want %q", got, err, sha([]byte("new ymm")))
+	}
+	if _, err := file_sha256(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("a missing file hashed without an error")
 	}
 }
 

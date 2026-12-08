@@ -247,6 +247,89 @@ func TestPrune_RemovesOldEntries(t *testing.T) {
 	}
 }
 
+// count_saves returns s with a hook that counts writes to its file.
+func count_saves(s *State) *int {
+	writes := new(int)
+	s.before_save = func() { *writes++ }
+	return writes
+}
+
+// Prune runs on every engine check. With nothing to remove it must not
+// touch the file: that was a write a minute on an idle machine (#199).
+func TestPrune_WritesOnlyWhenItRemoves(t *testing.T) {
+	now := time.Now().Add(statePruneAge) // ahead of LoadState's real-time prune
+	s, err := LoadState(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := count_saves(s)
+
+	for i := 0; i < 10; i++ {
+		if err := s.Prune(now.Add(time.Duration(i) * time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *writes != 0 {
+		t.Errorf("ten prunes with nothing to remove wrote the file %d times, want 0", *writes)
+	}
+
+	past := now.Add(-statePruneAge - time.Hour)
+	if err := s.MarkSent("past", time.Time{}, 5, past); err != nil {
+		t.Fatal(err)
+	}
+	*writes = 0
+	if err := s.Prune(now); err != nil {
+		t.Fatal(err)
+	}
+	if *writes != 1 {
+		t.Errorf("a prune that removed an entry wrote the file %d times, want 1", *writes)
+	}
+	if s.HasSent("past", 5) {
+		t.Error("the expired entry survived the prune")
+	}
+}
+
+// The reminders of one check are recorded in one write, not one per
+// reminder (#199).
+func TestMarkSentBatch_WritesOnce(t *testing.T) {
+	now := time.Now().Add(statePruneAge) // ahead of LoadState's real-time prune
+	dir := t.TempDir()
+	s, err := LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := count_saves(s)
+	sent := []Sent{
+		{Key: "a@1", Start: now.Add(time.Hour), MinutesBefore: 5},
+		{Key: "a@1", Start: now.Add(time.Hour), MinutesBefore: 10},
+		{Key: "b@1", Start: now.Add(2 * time.Hour), MinutesBefore: 5},
+	}
+
+	if err := s.MarkSentBatch(sent, now); err != nil {
+		t.Fatal(err)
+	}
+	if *writes != 1 {
+		t.Errorf("recording %d reminders wrote the file %d times, want 1", len(sent), *writes)
+	}
+
+	reloaded, err := LoadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range sent {
+		if !reloaded.HasSent(r.Key, r.MinutesBefore) {
+			t.Errorf("%s at %d minutes was not recorded", r.Key, r.MinutesBefore)
+		}
+	}
+
+	if err := s.MarkSentBatch(nil, now); err != nil {
+		t.Errorf("an empty batch: %v", err)
+	}
+	if *writes != 1 {
+		t.Errorf("an empty batch wrote the file: %d writes, want 1", *writes)
+	}
+}
+
 func TestPrune_KeepsRecentEntries(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := LoadState(dir)

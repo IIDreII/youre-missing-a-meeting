@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/teambition/rrule-go"
@@ -103,6 +104,14 @@ func expandRecurrencesIn(events []rawEvent, from, until time.Time) []rawEvent {
 }
 
 func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
+	r, err := rrule.StrToRRule(master.rrule)
+	if err != nil {
+		// Treat unparseable RRULE as a single event.
+		return []rawEvent{master}
+	}
+	r.DTStart(master.start)
+	until_in_zone(r, master.rrule, master.start.Location())
+
 	set := rrule.Set{}
 	if master.rrule != "" {
 		r, err := rrule.StrToRRule(master.rrule)
@@ -148,19 +157,35 @@ func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
 	return out
 }
 
-// all_day_days is the length of an all-day master in whole days, or 0 for a
-// timed event or one with no length, whose occurrences keep the master's
-// duration. The loop is bounded so a corrupt end date cannot hold up a
-// parse.
-func all_day_days(master rawEvent) int {
-	if !master.isAllDay || !master.end.After(master.start) {
-		return 0
+// until_in_zone re-reads a floating UNTIL in loc, the zone of the master
+// event. StrToRRule takes every UNTIL as UTC, but without a Z it is
+// floating: read as UTC, a date-only UNTIL fell before the local midnight
+// of its own day everywhere west of UTC, so an all-day series lost its last
+// occurrence there (#196). The date form stands for its whole day.
+func until_in_zone(r *rrule.RRule, rule string, loc *time.Location) {
+	value, ok := rule_part(rule, "UNTIL")
+	if !ok || strings.HasSuffix(value, "Z") {
+		return
 	}
-	days := 1
-	for day := master.start.AddDate(0, 0, 1); day.Before(master.end) && days < 3660; day = day.AddDate(0, 0, 1) {
-		days++
+	if day, err := time.ParseInLocation("20060102", value, loc); err == nil {
+		r.Until(day.AddDate(0, 0, 1).Add(-time.Second))
+		return
 	}
-	return days
+	if at, err := time.ParseInLocation("20060102T150405", value, loc); err == nil {
+		r.Until(at)
+	}
+}
+
+// rule_part returns the value of name in an RRULE such as
+// "FREQ=DAILY;UNTIL=20261205".
+func rule_part(rule, name string) (string, bool) {
+	for _, part := range strings.Split(rule, ";") {
+		key, value, found := strings.Cut(part, "=")
+		if found && strings.EqualFold(strings.TrimSpace(key), name) {
+			return strings.TrimSpace(value), true
+		}
+	}
+	return "", false
 }
 
 // applyOverride replaces occ with the matching override if one exists
