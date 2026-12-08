@@ -178,6 +178,18 @@ func TestAboutPane_UpdateStates(t *testing.T) {
 		t.Error("confirming should install")
 	}
 
+	// A check that failed while the update was ready keeps it, and warns
+	// that it may not be the newest (#210).
+	fake.set(updater.Snapshot{State: updater.StateReady, Latest: "v1.1.0", CheckErr: "Couldn't check for a newer update."})
+	if got := texts(root); !strings.Contains(got, "Update ready: 1.1.0|A check for a newer update failed|") ||
+		!strings.Contains(got, "Couldn't check for a newer update.|") {
+		t.Errorf("ready after a failed check: %s", got)
+	}
+	button(root, "Check again").Tapped(nil)
+	if fake.checks != 2 {
+		t.Errorf("Check again should check (checks %d)", fake.checks)
+	}
+
 	fake.set(updater.Snapshot{State: updater.StateReady, Latest: "v1.1.0", Err: "Couldn't install the update: nope"})
 	got := texts(root)
 	if !strings.Contains(got, "Couldn't install 1.1.0|Install it from the releases page|") || !strings.Contains(got, "Couldn't install the update: nope|") {
@@ -198,7 +210,7 @@ func TestAboutPane_UpdateStates(t *testing.T) {
 		t.Errorf("check failed: %s", texts(root))
 	}
 	button(root, "Try again").Tapped(nil)
-	if fake.checks != 2 {
+	if fake.checks != 3 { // Check now, Check again above, and this one
 		t.Error("Try again after a failed check should check")
 	}
 

@@ -47,6 +47,10 @@ type Snapshot struct {
 	Progress  float64
 	Err       string
 	CheckedAt time.Time
+	// CheckErr is set when looking for a newer release failed while an
+	// update was waiting to be installed. The download is kept and can
+	// still be installed; this warns that it may not be the newest (#210).
+	CheckErr string
 }
 
 // Options configures a Service. Only Current and Dir are required.
@@ -55,6 +59,10 @@ type Options struct {
 	Dir     string // where downloads are kept
 	// AutoDownload reports whether a found update downloads on its own.
 	AutoDownload func() bool
+	// Writable reports whether the app can be replaced where it is
+	// installed. When it fails, nothing is downloaded: the install would
+	// fail the same way after the download (#210).
+	Writable func() error
 
 	// Seams for tests; nil means the real implementation.
 	GOOS, GOARCH string
@@ -101,6 +109,9 @@ func NewService(opts Options) *Service {
 	}
 	if opts.AutoDownload == nil {
 		opts.AutoDownload = func() bool { return false }
+	}
+	if opts.Writable == nil {
+		opts.Writable = check_writable
 	}
 	return &Service{
 		opts:      opts,
@@ -181,11 +192,19 @@ func (s *Service) Check(ctx context.Context) {
 	s.update(func(sn *Snapshot) {
 		sn.State = StateChecking
 		sn.Err = ""
+		sn.CheckErr = ""
 	})
 	rel, err := s.opts.Fetch(ctx)
 	now := s.opts.Now()
 	if err != nil {
 		s.update(func(sn *Snapshot) {
+			// A failed check must not cost the update that is waiting to be
+			// installed: keep it and say that it may not be the newest (#210).
+			if ready_tag != "" {
+				sn.State = StateReady
+				sn.CheckErr = "Couldn't check for a newer update. Check your connection and try again."
+				return
+			}
 			sn.State = StateFailed
 			sn.Latest = ""
 			sn.CanInstall = false
@@ -194,6 +213,9 @@ func (s *Service) Check(ctx context.Context) {
 		return
 	}
 	if !IsNewer(rel.Tag, s.opts.Current) {
+		if ready_tag != "" {
+			s.discard_ready()
+		}
 		s.update(func(sn *Snapshot) {
 			sn.State = StateUpToDate
 			sn.Latest = ""
@@ -204,23 +226,35 @@ func (s *Service) Check(ctx context.Context) {
 		return
 	}
 	asset, ok := PickAsset(rel, s.opts.GOOS, s.opts.GOARCH)
+	// Nothing is downloaded that could not be installed (#210).
+	writable := s.opts.Writable()
+	if ok && writable != nil {
+		ok = false
+	}
 	s.mu.Lock()
 	s.release = rel
 	s.asset = asset
-	already := ready_tag == rel.Tag && s.ready.Path != ""
 	s.mu.Unlock()
-	if already {
+	if ready_tag != "" && !IsNewer(rel.Tag, ready_tag) {
+		// The waiting update is still the newest: keep it.
 		s.update(func(sn *Snapshot) {
 			sn.State = StateReady
 			sn.CheckedAt = now
 		})
 		return
 	}
+	if ready_tag != "" {
+		// A newer release supersedes the download that was waiting.
+		s.discard_ready()
+	}
 	s.update(func(sn *Snapshot) {
 		sn.State = StateAvailable
 		sn.Latest = rel.Tag
 		sn.ReleaseURL = rel.URL
 		sn.CanInstall = ok
+		if writable != nil {
+			sn.Err = "Couldn't download the update: " + friendly(writable)
+		}
 		sn.Progress = 0
 		sn.CheckedAt = now
 	})
@@ -367,11 +401,14 @@ func (s *Service) Run(ctx context.Context, initial_delay, interval time.Duration
 	}
 }
 
-// due reports whether the last successful check is older than interval.
+// due reports whether the last successful check is older than interval. An
+// update waiting to be installed does not stop the checks: a newer release
+// must still be found, or a download left for weeks is installed although
+// one exists (#210).
 func (s *Service) due(interval time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.snap.State == StateDownloading || s.snap.State == StateReady {
+	if s.snap.State == StateDownloading {
 		return false
 	}
 	return s.snap.CheckedAt.IsZero() || s.opts.Now().Sub(s.snap.CheckedAt) >= interval
@@ -391,6 +428,8 @@ func friendly(err error) string {
 		return "the file didn't match its published checksum, so it was discarded."
 	case errors.Is(err, ErrFileChanged):
 		return "the downloaded file changed after it was verified, so it was discarded. Download it again."
+	case errors.Is(err, ErrDownloadStalled):
+		return "the download made no progress for too long, so it was discarded. Try again."
 	case errors.Is(err, ErrNoChecksum):
 		return "the release has no checksum to verify it against."
 	case errors.Is(err, ErrNoSignature):

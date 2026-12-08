@@ -59,6 +59,11 @@ func Install(path string) (RelaunchFunc, error) {
 	}, nil
 }
 
+// check_writable always passes: the installer puts the new files in place
+// and asks Windows for permission when the location needs it, so the
+// running user need not be able to write where the app is (#210).
+func check_writable() error { return nil }
+
 // run_installer runs path with /S, waits for it to finish, and reports how
 // it ended. There is no wizard to watch: the installer runs head-down and
 // the new version is started by the installer itself.

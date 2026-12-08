@@ -24,6 +24,16 @@ func Install(path string) (RelaunchFunc, error) {
 // executable finds the running binary; tests point it elsewhere.
 var executable = running_executable
 
+// check_writable reports whether the running executable can be replaced:
+// the update is unpacked next to it and renamed over it (#210).
+func check_writable() error {
+	exe, err := executable()
+	if err != nil {
+		return err
+	}
+	return dir_writable(filepath.Dir(exe))
+}
+
 func running_executable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {

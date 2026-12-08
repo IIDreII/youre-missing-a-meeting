@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ErrNoAsset means the release has no download for this platform.
@@ -24,6 +25,10 @@ var ErrNoChecksum = errors.New("this release has no checksum for its download")
 
 // ErrChecksumMismatch means the downloaded file is not the one published.
 var ErrChecksumMismatch = errors.New("the download did not match its checksum")
+
+// ErrDownloadStalled means the download went too long without receiving
+// anything and was given up.
+var ErrDownloadStalled = errors.New("the download stopped making progress")
 
 // max_download_bytes caps a download. Releases are a few tens of MB.
 const max_download_bytes = 300 << 20
@@ -97,12 +102,17 @@ func fetch_small(ctx context.Context, url string) ([]byte, error) {
 }
 
 func get(ctx context.Context, url string) (*http.Response, error) {
+	return get_with(ctx, http_client, url)
+}
+
+// get_with is get with an explicit client.
+func get_with(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "ymm-updater")
-	resp, err := http_client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -145,8 +155,21 @@ func Download(ctx context.Context, rel Release, asset Asset, dir string, progres
 	final := filepath.Join(dir, name)
 	part := final + ".part"
 
-	resp, err := get(ctx, asset.URL)
+	// The archive has no client timeout (see download_client), so a stalled
+	// connection is given up here instead: the guard cancels this context
+	// when nothing has arrived for download_stall (#210).
+	parent := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var guard *stall_guard
+	if download_stall > 0 {
+		guard = new_stall_guard(ctx, cancel, download_stall)
+	}
+	resp, err := get_with(ctx, download_client, asset.URL)
 	if err != nil {
+		if parent.Err() == nil && ctx.Err() != nil {
+			return Downloaded{}, ErrDownloadStalled
+		}
 		return Downloaded{}, err
 	}
 	defer resp.Body.Close()
@@ -165,13 +188,17 @@ func Download(ctx context.Context, rel Release, asset Asset, dir string, progres
 	}
 	hash := sha256.New()
 	counter := &progress_writer{total: total, report: progress}
-	_, copy_err := io.Copy(io.MultiWriter(f, hash, counter), io.LimitReader(resp.Body, max_download_bytes+1))
+	_, copy_err := io.Copy(io.MultiWriter(f, hash, counter), io.LimitReader(guard.wrap(resp.Body), max_download_bytes+1))
 	close_err := f.Close()
 	if copy_err == nil {
 		copy_err = close_err
 	}
 	if copy_err == nil && counter.done > max_download_bytes {
 		copy_err = errors.New("download is too large")
+	}
+	if copy_err != nil && parent.Err() == nil && ctx.Err() != nil {
+		// The caller is still waiting: the stall guard gave up.
+		copy_err = ErrDownloadStalled
 	}
 	if copy_err != nil {
 		os.Remove(part)
@@ -201,6 +228,59 @@ func file_sha256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// download_stall is how long the update download may go without receiving
+// anything before it is given up (#210).
+var download_stall = 60 * time.Second
+
+// stall_guard gives up a download that makes no progress for stall: every
+// read restarts a timer, and when it runs out the download's context is
+// cancelled, which fails the request or the read in progress.
+type stall_guard struct {
+	stall  time.Duration
+	cancel context.CancelFunc
+	timer  *time.Timer
+}
+
+// new_stall_guard starts watching ctx, which cancel cancels.
+func new_stall_guard(ctx context.Context, cancel context.CancelFunc, stall time.Duration) *stall_guard {
+	g := &stall_guard{stall: stall, cancel: cancel, timer: time.NewTimer(stall)}
+	go func() {
+		select {
+		case <-g.timer.C:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return g
+}
+
+// wrap returns body as a reader whose every read restarts the guard's timer.
+// A guard with no stall wraps nothing.
+func (g *stall_guard) wrap(body io.Reader) io.Reader {
+	if g == nil {
+		return body
+	}
+	return &stall_read{guard: g, body: body}
+}
+
+type stall_read struct {
+	guard *stall_guard
+	body  io.Reader
+}
+
+func (r *stall_read) Read(p []byte) (int, error) {
+	if !r.guard.timer.Stop() {
+		// The timer fired. If the guard's goroutine took it, the download is
+		// already cancelled and the read below fails; never wait for it.
+		select {
+		case <-r.guard.timer.C:
+		default:
+		}
+	}
+	r.guard.timer.Reset(r.guard.stall)
+	return r.body.Read(p)
 }
 
 type progress_writer struct {

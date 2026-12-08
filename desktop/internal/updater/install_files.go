@@ -119,10 +119,7 @@ func replace_binary(archive, exe string) error {
 	dir := filepath.Dir(exe)
 	stage, err := os.MkdirTemp(dir, ".ymm-update-")
 	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return ErrNotWritable
-		}
-		return err
+		return not_writable(err)
 	}
 	defer os.RemoveAll(stage)
 
@@ -138,10 +135,7 @@ func replace_binary(archive, exe string) error {
 		return err
 	}
 	if err = os.Rename(fresh, exe); err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return ErrNotWritable
-		}
-		return err
+		return not_writable(err)
 	}
 	return nil
 }
@@ -168,10 +162,7 @@ func replace_bundle(archive, bundle string) error {
 	parent := filepath.Dir(bundle)
 	stage, err := os.MkdirTemp(parent, ".ymm-update-")
 	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return ErrNotWritable
-		}
-		return err
+		return not_writable(err)
 	}
 	defer os.RemoveAll(stage)
 
@@ -195,10 +186,7 @@ func replace_bundle(archive, bundle string) error {
 
 	old := filepath.Join(stage, "previous.app")
 	if err = os.Rename(bundle, old); err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return ErrNotWritable
-		}
-		return err
+		return not_writable(err)
 	}
 	if err = os.Rename(fresh, bundle); err != nil {
 		if restore_err := os.Rename(old, bundle); restore_err != nil {
@@ -207,4 +195,14 @@ func replace_bundle(archive, bundle string) error {
 		return err
 	}
 	return nil
+}
+
+// not_writable turns the errors a read-only install location produces into
+// ErrNotWritable, so the user is told that the app cannot update itself
+// here instead of seeing a raw system error (#210).
+func not_writable(err error) error {
+	if errors.Is(err, fs.ErrPermission) || is_read_only_fs(err) {
+		return ErrNotWritable
+	}
+	return err
 }
