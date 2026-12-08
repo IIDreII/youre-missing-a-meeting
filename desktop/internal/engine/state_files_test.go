@@ -128,3 +128,21 @@ func TestSaveSnooze_NoTempFilesLeftBehind(t *testing.T) {
 		}
 	}
 }
+
+// An engine that never started (settings invalid) used to hand out a channel
+// that was never closed, leaving the popover's Refresh button dimmed (#205).
+func TestRefresh_NeverStartedEngineReturnsClosedChannel(t *testing.T) {
+	e := New(test_settings(), test_state(t), nil, "")
+	select {
+	case <-e.Refresh():
+	case <-time.After(time.Second):
+		t.Fatal("Refresh on an engine that is not running must not wait")
+	}
+	e.Start()
+	e.Stop()
+	select {
+	case <-e.Refresh():
+	case <-time.After(time.Second):
+		t.Fatal("Refresh on a stopped engine must not wait")
+	}
+}

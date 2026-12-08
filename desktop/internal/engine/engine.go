@@ -73,10 +73,13 @@ type Engine struct {
 	// has not changed is not parsed again every minute. Loop goroutine only.
 	parsed map[int]parsed_feed
 
-	runMu  sync.Mutex // guards cancel and the Start/Stop lifecycle
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	wake   chan struct{} // nudges the loop to re-evaluate its sleep
+	// refresh_open is true while the loop runs and can answer a Refresh.
+	// Guarded by refresh_mu.
+	refresh_open bool
+	runMu        sync.Mutex // guards cancel and the Start/Stop lifecycle
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
+	wake         chan struct{} // nudges the loop to re-evaluate its sleep
 	// webhooks sends webhook bodies in the background while the engine runs;
 	// nil otherwise. See webhook_sender.
 	webhooks atomic.Pointer[webhook_sender]
@@ -150,6 +153,9 @@ func (e *Engine) Start() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
+	e.refresh_mu.Lock()
+	e.refresh_open = true
+	e.refresh_mu.Unlock()
 	// The sender does not use ctx: its sends must outlive the run, which
 	// Stop ends before it gives the queues their grace (#193).
 	e.webhooks.Store(new_webhook_sender(context.Background()))
@@ -176,6 +182,11 @@ func (e *Engine) Stop() {
 	if e.cancel == nil {
 		return
 	}
+	// From here a Refresh has nothing to wait for. A waiter added before
+	// this is closed by the run loop as it exits.
+	e.refresh_mu.Lock()
+	e.refresh_open = false
+	e.refresh_mu.Unlock()
 	// End the run first: no more alerts are dispatched, so the queues can
 	// only shrink from here.
 	e.cancel()
