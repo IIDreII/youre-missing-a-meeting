@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,29 +17,37 @@ type fake_backend struct {
 	dl_err     error
 	inst_err   error
 	downloads  int
+	path       string // where the fake download wrote the file
 	installed  string
 	relaunched bool
 }
 
-func new_test_service(b *fake_backend, auto bool) *Service {
+func new_test_service(t *testing.T, b *fake_backend, auto bool) *Service {
+	t.Helper()
 	clock := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
 	return NewService(Options{
 		Current:      "1.0.0",
-		Dir:          "/tmp/unused",
+		Dir:          dir,
 		AutoDownload: func() bool { return auto },
 		GOOS:         "linux",
 		GOARCH:       "amd64",
 		Fetch:        func(context.Context) (Release, error) { return b.rel, b.fetch_err },
-		Download: func(_ context.Context, _ Release, a Asset, _ string, p ProgressFunc) (string, error) {
+		Download: func(_ context.Context, _ Release, a Asset, _ string, p ProgressFunc) (Downloaded, error) {
 			b.downloads++
 			p(0, 0)
 			p(50, 100)
 			p(50, 100)
 			p(100, 100)
 			if b.dl_err != nil {
-				return "", b.dl_err
+				return Downloaded{}, b.dl_err
 			}
-			return "/tmp/" + a.Name, nil
+			// Like the real Download: a file on disk, and its checksum.
+			b.path = filepath.Join(dir, a.Name)
+			if err := os.WriteFile(b.path, []byte("new ymm"), 0o600); err != nil {
+				return Downloaded{}, err
+			}
+			return Downloaded{Path: b.path, SHA256: sha([]byte("new ymm"))}, nil
 		},
 		Install: func(path string) (RelaunchFunc, error) {
 			if b.inst_err != nil {
@@ -59,7 +68,7 @@ func newer_release() Release {
 
 func TestService_UpToDate(t *testing.T) {
 	b := &fake_backend{rel: Release{Tag: "v1.0.0"}}
-	s := new_test_service(b, false)
+	s := new_test_service(t, b, false)
 	var states []State
 	stop := s.Subscribe(func(sn Snapshot) { states = append(states, sn.State) })
 	s.Check(context.Background())
@@ -75,7 +84,7 @@ func TestService_UpToDate(t *testing.T) {
 
 func TestService_AvailableThenManualDownloadAndInstall(t *testing.T) {
 	b := &fake_backend{rel: newer_release()}
-	s := new_test_service(b, false)
+	s := new_test_service(t, b, false)
 	if _, err := s.Install(); err == nil {
 		t.Error("install with nothing downloaded should fail")
 	}
@@ -98,7 +107,7 @@ func TestService_AvailableThenManualDownloadAndInstall(t *testing.T) {
 		t.Errorf("progress = %v", progress)
 	}
 	relaunch, err := s.Install()
-	if err != nil || b.installed != "/tmp/ymm_1.1.0_linux_amd64.tar.gz" {
+	if err != nil || b.installed != b.path {
 		t.Fatalf("install: %v %q", err, b.installed)
 	}
 	_ = relaunch()
@@ -118,10 +127,73 @@ func TestService_AvailableThenManualDownloadAndInstall(t *testing.T) {
 
 func TestService_AutoDownload(t *testing.T) {
 	b := &fake_backend{rel: newer_release()}
-	s := new_test_service(b, true)
+	s := new_test_service(t, b, true)
 	s.Check(context.Background())
 	if s.Snapshot().State != StateReady || b.downloads != 1 {
 		t.Errorf("auto download: %+v", s.Snapshot())
+	}
+}
+
+// append_to changes the file at path without replacing it.
+func append_to(path string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString("extra")
+	if close_err := f.Close(); err == nil {
+		err = close_err
+	}
+	return err
+}
+
+// The verified download can sit on disk for days before it is installed,
+// and on Windows the next step is an elevated installer. A file that no
+// longer matches what was verified is refused and thrown away (#203).
+func TestService_InstallRefusesChangedDownload(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		damage    func(path string) error
+		discarded bool // the damaged file must be gone afterwards
+	}{
+		{"appended to", append_to, true},
+		{"deleted", os.Remove, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &fake_backend{rel: newer_release()}
+			s := new_test_service(t, b, true)
+			s.Check(context.Background())
+			if got := s.Snapshot().State; got != StateReady {
+				t.Fatalf("state %v, want StateReady", got)
+			}
+			if err := tc.damage(b.path); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := s.Install(); !errors.Is(err, ErrFileChanged) {
+				t.Fatalf("Install err = %v, want ErrFileChanged", err)
+			}
+			if b.installed != "" {
+				t.Errorf("the changed file %q was handed to Install", b.installed)
+			}
+			snap := s.Snapshot()
+			if snap.State != StateAvailable || !snap.CanInstall || snap.Progress != 0 {
+				t.Errorf("after refusing: %+v; want StateAvailable, installable, no progress", snap)
+			}
+			if !strings.Contains(snap.Err, "changed after it was verified") {
+				t.Errorf("message %q does not say why", snap.Err)
+			}
+			if _, err := os.Stat(b.path); tc.discarded && !os.IsNotExist(err) {
+				t.Errorf("the changed file is still on disk (stat err: %v)", err)
+			}
+
+			// The update can be downloaded again, and then installs.
+			s.Download(context.Background())
+			relaunch, err := s.Install()
+			if err != nil || relaunch == nil || b.installed != b.path {
+				t.Fatalf("after a fresh download: install err %v, installed %q", err, b.installed)
+			}
+		})
 	}
 }
 
@@ -129,7 +201,7 @@ func TestService_NoAssetForPlatform(t *testing.T) {
 	rel := newer_release()
 	rel.Assets = nil
 	b := &fake_backend{rel: rel}
-	s := new_test_service(b, true)
+	s := new_test_service(t, b, true)
 	s.Check(context.Background())
 	if snap := s.Snapshot(); snap.State != StateAvailable || snap.CanInstall || b.downloads != 0 {
 		t.Errorf("snapshot = %+v", snap)
@@ -142,14 +214,14 @@ func TestService_NoAssetForPlatform(t *testing.T) {
 
 func TestService_Failures(t *testing.T) {
 	b := &fake_backend{fetch_err: errors.New("offline")}
-	s := new_test_service(b, false)
+	s := new_test_service(t, b, false)
 	s.Check(context.Background())
 	if snap := s.Snapshot(); snap.State != StateFailed || snap.Err == "" || snap.Latest != "" {
 		t.Errorf("fetch failure: %+v", snap)
 	}
 
 	b = &fake_backend{rel: newer_release(), dl_err: ErrChecksumMismatch}
-	s = new_test_service(b, true)
+	s = new_test_service(t, b, true)
 	s.Check(context.Background())
 	snap := s.Snapshot()
 	if snap.State != StateFailed || snap.Latest != "v1.1.0" || snap.Err == "" {
@@ -200,7 +272,7 @@ func TestService_OneOperationAtATime(t *testing.T) {
 
 func TestService_Run(t *testing.T) {
 	b := &fake_backend{rel: Release{Tag: "v1.0.0"}}
-	s := new_test_service(b, false)
+	s := new_test_service(t, b, false)
 	checked := make(chan struct{}, 4)
 	s.Subscribe(func(sn Snapshot) {
 		if sn.State == StateUpToDate {
@@ -222,7 +294,7 @@ func TestService_Run(t *testing.T) {
 	<-ended
 
 	// Disabled: never checks.
-	s2 := new_test_service(b, false)
+	s2 := new_test_service(t, b, false)
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel2()
 	s2.Run(ctx2, time.Millisecond, time.Millisecond, func() bool { return false })
@@ -232,7 +304,7 @@ func TestService_Run(t *testing.T) {
 }
 
 func TestService_Due(t *testing.T) {
-	s := new_test_service(&fake_backend{rel: Release{Tag: "v1.0.0"}}, false)
+	s := new_test_service(t, &fake_backend{rel: Release{Tag: "v1.0.0"}}, false)
 	if !s.due(time.Hour) {
 		t.Error("never checked is due")
 	}
@@ -292,7 +364,7 @@ func TestService_RemoveLeftovers(t *testing.T) {
 func TestService_RemoveLeftovers_KeepsReadyDownload(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "updates")
 	b := &fake_backend{rel: newer_release()}
-	s := new_test_service(b, true)
+	s := new_test_service(t, b, true)
 	s.opts.Dir = dir
 	s.Check(context.Background())
 	if got := s.Snapshot().State; got != StateReady {
@@ -318,11 +390,11 @@ func TestService_RemoveLeftovers_KeepsDownloadInProgress(t *testing.T) {
 		GOOS:         "linux",
 		GOARCH:       "amd64",
 		Fetch:        func(context.Context) (Release, error) { return newer_release(), nil },
-		Download: func(_ context.Context, _ Release, a Asset, d string, _ ProgressFunc) (string, error) {
+		Download: func(_ context.Context, _ Release, a Asset, d string, _ ProgressFunc) (Downloaded, error) {
 			write_leftover(t, d)
 			close(entered)
 			<-gate
-			return filepath.Join(d, a.Name), nil
+			return Downloaded{Path: filepath.Join(d, a.Name)}, nil
 		},
 	})
 	done := make(chan struct{})

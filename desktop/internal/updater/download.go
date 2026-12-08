@@ -117,30 +117,37 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 // unknown).
 type ProgressFunc func(done, total int64)
 
+// Downloaded is a download that verified: the file, and the SHA-256 it was
+// verified against, so that it can be checked again before installing.
+type Downloaded struct {
+	Path   string
+	SHA256 string
+}
+
 // Download fetches asset into dir, verifies it against the SHA-256 in the
-// release's signed manifest (see signature.go) and returns the file's path. dir is emptied first, so
-// it only ever holds one download.
-func Download(ctx context.Context, rel Release, asset Asset, dir string, progress ProgressFunc) (string, error) {
+// release's signed manifest (see signature.go) and returns the file with
+// that checksum. dir is emptied first, so it only ever holds one download.
+func Download(ctx context.Context, rel Release, asset Asset, dir string, progress ProgressFunc) (Downloaded, error) {
 	want, err := expected_checksum(ctx, rel, asset)
 	if err != nil {
-		return "", err
+		return Downloaded{}, err
 	}
 	if err = os.RemoveAll(dir); err != nil {
-		return "", err
+		return Downloaded{}, err
 	}
 	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return Downloaded{}, err
 	}
 	name := filepath.Base(asset.Name)
 	if name == "." || name == string(filepath.Separator) || name == ".." {
-		return "", fmt.Errorf("bad asset name %q", asset.Name)
+		return Downloaded{}, fmt.Errorf("bad asset name %q", asset.Name)
 	}
 	final := filepath.Join(dir, name)
 	part := final + ".part"
 
 	resp, err := get(ctx, asset.URL)
 	if err != nil {
-		return "", err
+		return Downloaded{}, err
 	}
 	defer resp.Body.Close()
 
@@ -149,12 +156,12 @@ func Download(ctx context.Context, rel Release, asset Asset, dir string, progres
 		total = asset.Size
 	}
 	if total > max_download_bytes {
-		return "", fmt.Errorf("download is too large (%d bytes)", total)
+		return Downloaded{}, fmt.Errorf("download is too large (%d bytes)", total)
 	}
 
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return "", err
+		return Downloaded{}, err
 	}
 	hash := sha256.New()
 	counter := &progress_writer{total: total, report: progress}
@@ -168,17 +175,32 @@ func Download(ctx context.Context, rel Release, asset Asset, dir string, progres
 	}
 	if copy_err != nil {
 		os.Remove(part)
-		return "", copy_err
+		return Downloaded{}, copy_err
 	}
-	if hex.EncodeToString(hash.Sum(nil)) != want {
+	sum := hex.EncodeToString(hash.Sum(nil))
+	if sum != want {
 		os.Remove(part)
-		return "", ErrChecksumMismatch
+		return Downloaded{}, ErrChecksumMismatch
 	}
 	if err = os.Rename(part, final); err != nil {
 		os.Remove(part)
+		return Downloaded{}, err
+	}
+	return Downloaded{Path: final, SHA256: sum}, nil
+}
+
+// file_sha256 is the SHA-256 of the file at path, as hex.
+func file_sha256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
 		return "", err
 	}
-	return final, nil
+	defer f.Close()
+	hash := sha256.New()
+	if _, err = io.Copy(hash, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 type progress_writer struct {

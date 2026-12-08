@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// ErrFileChanged means the downloaded update on disk is no longer the file
+// that was verified, so it must not be installed.
+var ErrFileChanged = errors.New("the downloaded update changed after it was verified")
+
 // State is where the update process is.
 type State int
 
@@ -55,7 +59,7 @@ type Options struct {
 	// Seams for tests; nil means the real implementation.
 	GOOS, GOARCH string
 	Fetch        func(context.Context) (Release, error)
-	Download     func(context.Context, Release, Asset, string, ProgressFunc) (string, error)
+	Download     func(context.Context, Release, Asset, string, ProgressFunc) (Downloaded, error)
 	Install      func(string) (RelaunchFunc, error)
 	Now          func() time.Time
 }
@@ -69,7 +73,7 @@ type Service struct {
 	snap      Snapshot
 	release   Release
 	asset     Asset
-	file      string // downloaded file, in StateReady
+	ready     Downloaded // the verified download, in StateReady
 	busy      bool
 	listeners map[int]func(Snapshot)
 	next_id   int
@@ -203,7 +207,7 @@ func (s *Service) Check(ctx context.Context) {
 	s.mu.Lock()
 	s.release = rel
 	s.asset = asset
-	already := ready_tag == rel.Tag && s.file != ""
+	already := ready_tag == rel.Tag && s.ready.Path != ""
 	s.mu.Unlock()
 	if already {
 		s.update(func(sn *Snapshot) {
@@ -260,7 +264,7 @@ func (s *Service) download(ctx context.Context) {
 		last = pct
 		s.update(func(sn *Snapshot) { sn.Progress = float64(pct) / 100 })
 	}
-	path, err := s.opts.Download(ctx, rel, asset, s.opts.Dir, progress)
+	dl, err := s.opts.Download(ctx, rel, asset, s.opts.Dir, progress)
 	if err != nil {
 		s.update(func(sn *Snapshot) {
 			sn.State = StateFailed
@@ -269,7 +273,7 @@ func (s *Service) download(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	s.file = path
+	s.ready = dl
 	s.mu.Unlock()
 	s.update(func(sn *Snapshot) {
 		sn.State = StateReady
@@ -286,13 +290,26 @@ func (s *Service) Install() (RelaunchFunc, error) {
 	defer s.end()
 
 	s.mu.Lock()
-	path := s.file
-	ready := s.snap.State == StateReady
+	ready := s.ready
+	is_ready := s.snap.State == StateReady
 	s.mu.Unlock()
-	if !ready || path == "" {
+	if !is_ready || ready.Path == "" {
 		return nil, errors.New("no update is ready to install")
 	}
-	relaunch, err := s.opts.Install(path)
+	// The file has sat on disk since it was verified, and on Windows the
+	// next step runs an elevated installer: it must still be the file that
+	// was verified (#203). Otherwise it is discarded, and the update can be
+	// downloaded again.
+	if got, err := file_sha256(ready.Path); err != nil || got != ready.SHA256 {
+		s.discard_ready()
+		s.update(func(sn *Snapshot) {
+			sn.State = StateAvailable
+			sn.Progress = 0
+			sn.Err = "Couldn't install the update: " + friendly(ErrFileChanged)
+		})
+		return nil, ErrFileChanged
+	}
+	relaunch, err := s.opts.Install(ready.Path)
 	if err != nil {
 		s.update(func(sn *Snapshot) {
 			sn.Err = "Couldn't install the update: " + friendly(err)
@@ -313,12 +330,22 @@ func (s *Service) RemoveLeftovers() error {
 	}
 	defer s.end()
 	s.mu.Lock()
-	keep := s.file != "" || s.snap.State == StateDownloading || s.snap.State == StateReady
+	keep := s.ready.Path != "" || s.snap.State == StateDownloading || s.snap.State == StateReady
 	s.mu.Unlock()
 	if keep {
 		return nil
 	}
 	return os.RemoveAll(s.opts.Dir)
+}
+
+// discard_ready forgets the ready download and deletes its file.
+func (s *Service) discard_ready() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ready.Path != "" {
+		os.Remove(s.ready.Path)
+	}
+	s.ready = Downloaded{}
 }
 
 // Run checks after initial_delay and then whenever the last check is
@@ -362,6 +389,8 @@ func friendly(err error) string {
 	switch {
 	case errors.Is(err, ErrChecksumMismatch):
 		return "the file didn't match its published checksum, so it was discarded."
+	case errors.Is(err, ErrFileChanged):
+		return "the downloaded file changed after it was verified, so it was discarded. Download it again."
 	case errors.Is(err, ErrNoChecksum):
 		return "the release has no checksum to verify it against."
 	case errors.Is(err, ErrNoSignature):

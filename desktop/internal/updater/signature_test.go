@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +18,8 @@ import (
 
 // test_sigstore makes a virtual Sigstore (Fulcio, Rekor, CT log and
 // timestamp authority) and makes the updater trust only it for the rest of
-// the test.
+// the test. Its certificates carry no signed certificate timestamps, so
+// the SCT requirement is off while it is in use.
 func test_sigstore(t *testing.T) *ca.VirtualSigstore {
 	t.Helper()
 	vs, err := ca.NewVirtualSigstore()
@@ -27,9 +30,11 @@ func test_sigstore(t *testing.T) *ca.VirtualSigstore {
 		return vs, func() {}, nil
 	}
 	parse_bundle = parse_test_bundle
+	sct_threshold = 0
 	t.Cleanup(func() {
 		load_trust_root = default_load_trust_root
 		parse_bundle = parse_bundle_json
+		sct_threshold = 1
 	})
 	return vs
 }
@@ -116,6 +121,63 @@ func TestVerifyManifest(t *testing.T) {
 	if err = verify_manifest(manifest, sign_manifest(t, other, good_identity, release_oidc_issuer, manifest), "v1.2.3", trust); !errors.Is(err, ErrBadSignature) {
 		t.Errorf("untrusted Sigstore: err = %v", err)
 	}
+}
+
+// The signing certificate must carry a signed certificate timestamp
+// (#203). sigstore-go's virtual Sigstore issues none, so a bundle signed
+// with it is what a certificate that was never logged looks like: with the
+// requirement on, it is refused.
+func TestVerify_RequiresSignedCertificateTimestamps(t *testing.T) {
+	if sct_threshold != 1 {
+		t.Fatalf("SCT threshold = %d, want 1", sct_threshold)
+	}
+	vs := test_sigstore(t)
+	sct_threshold = 1
+	manifest := []byte("abc  ymm_v1.2.3_darwin_arm64.tar.gz\n")
+	good := sign_manifest(t, vs, release_identity("v1.2.3"), release_oidc_issuer, manifest)
+	trust, stop, err := load_trust_root(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+
+	err = verify_manifest(manifest, good, "v1.2.3", trust)
+	if !errors.Is(err, ErrBadSignature) || !strings.Contains(err.Error(), "SCT") {
+		t.Errorf("a certificate without a signed certificate timestamp: err = %v, want ErrBadSignature about SCTs", err)
+	}
+}
+
+// TestLive_LatestReleaseStillVerifies checks the real latest release the
+// way the updater does: the public Sigstore trust root, with the signed
+// certificate timestamp requirement on. It needs the network, so it runs
+// only when asked:
+//
+//	YMM_LIVE_SIGSTORE=1 go test ./internal/updater -run TestLive -v
+func TestLive_LatestReleaseStillVerifies(t *testing.T) {
+	if os.Getenv("YMM_LIVE_SIGSTORE") == "" {
+		t.Skip("set YMM_LIVE_SIGSTORE=1 to verify the latest release with the real Sigstore")
+	}
+	user_cache_dir = func() (string, error) { return t.TempDir(), nil }
+	t.Cleanup(func() { user_cache_dir = os.UserCacheDir })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rel, err := LatestRelease(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset, ok := PickAsset(rel, runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Skipf("release %s has no download for %s/%s", rel.Tag, runtime.GOOS, runtime.GOARCH)
+	}
+	sum, err := expected_checksum(ctx, rel, asset)
+	if err != nil {
+		t.Fatalf("%s: %v", rel.Tag, err)
+	}
+	if !is_sha256(sum) {
+		t.Errorf("checksum %q for %s is not a SHA-256", sum, asset.Name)
+	}
+	t.Logf("release %s: %s verified (SHA-256 %s) with signed certificate timestamps required", rel.Tag, asset.Name, sum)
 }
 
 func TestDefaultLoadTrustRoot_Fails(t *testing.T) {
