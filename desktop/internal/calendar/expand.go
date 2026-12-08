@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/teambition/rrule-go"
@@ -108,6 +109,7 @@ func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
 		return []rawEvent{master}
 	}
 	r.DTStart(master.start)
+	until_in_zone(r, master.rrule, master.start.Location())
 
 	set := rrule.Set{}
 	set.RRule(r)
@@ -129,6 +131,37 @@ func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
 		out = append(out, occ)
 	}
 	return out
+}
+
+// until_in_zone re-reads a floating UNTIL in loc, the zone of the master
+// event. StrToRRule takes every UNTIL as UTC, but without a Z it is
+// floating: read as UTC, a date-only UNTIL fell before the local midnight
+// of its own day everywhere west of UTC, so an all-day series lost its last
+// occurrence there (#196). The date form stands for its whole day.
+func until_in_zone(r *rrule.RRule, rule string, loc *time.Location) {
+	value, ok := rule_part(rule, "UNTIL")
+	if !ok || strings.HasSuffix(value, "Z") {
+		return
+	}
+	if day, err := time.ParseInLocation("20060102", value, loc); err == nil {
+		r.Until(day.AddDate(0, 0, 1).Add(-time.Second))
+		return
+	}
+	if at, err := time.ParseInLocation("20060102T150405", value, loc); err == nil {
+		r.Until(at)
+	}
+}
+
+// rule_part returns the value of name in an RRULE such as
+// "FREQ=DAILY;UNTIL=20261205".
+func rule_part(rule, name string) (string, bool) {
+	for _, part := range strings.Split(rule, ";") {
+		key, value, found := strings.Cut(part, "=")
+		if found && strings.EqualFold(strings.TrimSpace(key), name) {
+			return strings.TrimSpace(value), true
+		}
+	}
+	return "", false
 }
 
 // applyOverride replaces occ with the matching override if one exists
