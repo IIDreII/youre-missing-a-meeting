@@ -109,13 +109,11 @@ func main() {
 	a.SetIcon(assets.IconNormal())
 	a.Settings().SetTheme(uitheme.New())
 
-	// cfg is replaced by on_save and changed by on_mute; the tray reads it.
-	var cfg_mu sync.Mutex
-	current_calendars := func() []config.CalendarConfig {
-		cfg_mu.Lock()
-		defer cfg_mu.Unlock()
-		return append([]config.CalendarConfig(nil), cfg.Calendars...)
-	}
+	// The store owns the settings from here on: on_save replaces them and
+	// on_mute changes them, and the tray, the updater and the engine restart
+	// read them through it. cfg keeps the start-up values.
+	store := new_settings_store(ef, cfg, env_path, state_dir)
+	current_calendars := store.calendars
 
 	var settings_win fyne.Window
 	var tray_mgr *tray.Manager
@@ -163,9 +161,7 @@ func main() {
 		Current: version,
 		Dir:     filepath.Join(state_dir, "updates"),
 		AutoDownload: func() bool {
-			cfg_mu.Lock()
-			defer cfg_mu.Unlock()
-			return cfg.AutoDownloadUpdates
+			return store.settings().AutoDownloadUpdates
 		},
 	})
 	// A download left from an earlier run has been installed (this is the
@@ -189,9 +185,7 @@ func main() {
 	}
 
 	restart := &coalescer{delay: engine_restart_delay, run: func() {
-		cfg_mu.Lock()
-		latest := cfg
-		cfg_mu.Unlock()
+		latest := store.settings()
 		eng.Stop()
 		// The engine takes the Timezone setting from latest; nothing
 		// process-wide changes, so the UI goroutines can keep running.
@@ -202,26 +196,14 @@ func main() {
 		}
 	}}
 
-	on_save := func(new_cfg config.Settings) error {
-		// Mute is set from the tray popover, so the settings window may hold
-		// a stale copy: keep the current mute for each feed it still lists.
-		cfg_mu.Lock()
-		new_cfg.Calendars = keep_mute(new_cfg.Calendars, cfg.Calendars)
-		cfg_mu.Unlock()
-		if errs := config.Validate(new_cfg); len(errs) > 0 {
-			return errors.Join(errs...)
+	on_save := func(edited config.Settings) error {
+		// The store keeps the current mute for each feed the edited settings
+		// still list (mute is set from the tray popover, so the settings
+		// window may hold a stale copy), validates, writes and installs.
+		old_cfg, new_cfg, err := store.save(edited)
+		if err != nil {
+			return err
 		}
-		if env_path == "" {
-			env_path = filepath.Join(state_dir, ".env")
-		}
-		if save_err := config.SaveSettings(ef, new_cfg, env_path); save_err != nil {
-			log.Printf("save settings: %v", save_err)
-			return fmt.Errorf("could not write %s: %w", env_path, save_err)
-		}
-		cfg_mu.Lock()
-		old_cfg := cfg
-		cfg = new_cfg
-		cfg_mu.Unlock()
 		turned_on_download := new_cfg.AutoDownloadUpdates && !old_cfg.AutoDownloadUpdates
 		if turned_on_download && update_svc.Snapshot().State == updater.StateAvailable {
 			updates.Download()
@@ -246,20 +228,9 @@ func main() {
 			settings_win.RequestFocus()
 			return
 		}
-		cfg_mu.Lock()
-		snapshot := cfg
-		cfg_mu.Unlock()
+		snapshot := store.settings()
 		settings_win = uisettings.ShowWithExtras(a, snapshot, on_save, uisettings.Extras{
-			IsMuted: func(feed_url string) bool {
-				cfg_mu.Lock()
-				defer cfg_mu.Unlock()
-				for _, c := range cfg.Calendars {
-					if c.URL == feed_url {
-						return c.Muted
-					}
-				}
-				return false
-			},
+			IsMuted:   store.is_muted,
 			Version:   version,
 			Updates:   updates,
 			Navigator: settings_nav,
@@ -271,23 +242,8 @@ func main() {
 	// settings file, without the engine restart a full save does.
 	on_mute := func(idx int, muted bool) {
 		eng.SetCalendarMuted(idx, muted)
-		cfg_mu.Lock()
-		if idx < 0 || idx >= len(cfg.Calendars) {
-			cfg_mu.Unlock()
-			return
-		}
-		// Copy before writing: the engine's settings share the old slice.
-		cals := append([]config.CalendarConfig(nil), cfg.Calendars...)
-		cals[idx].Muted = muted
-		cfg.Calendars = cals
-		snapshot := cfg
-		cfg_mu.Unlock()
-		if env_path == "" {
-			env_path = filepath.Join(state_dir, ".env")
-		}
-		if err := config.SaveSettings(ef, snapshot, env_path); err != nil {
-			log.Printf("save mute: %v", err)
-		}
+		// set_mute logs a failed write; the mute still takes effect now.
+		_ = store.set_mute(idx, muted)
 	}
 
 	tray_mgr = tray.New(a, eng, tray.Options{
@@ -322,9 +278,7 @@ func main() {
 	})
 	// Checks 15 s after start, then daily while the setting is on.
 	go update_svc.Run(update_ctx, 15*time.Second, 24*time.Hour, func() bool {
-		cfg_mu.Lock()
-		defer cfg_mu.Unlock()
-		return cfg.AutoCheckUpdates
+		return store.settings().AutoCheckUpdates
 	})
 
 	// Start engine only if config is valid; otherwise prompt for settings.
