@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -244,5 +245,87 @@ func TestSend_CancelledContext_NetworkErrorNotRetried(t *testing.T) {
 	err := Send(ctx, wh, []byte(`{}`))
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("expected context.Canceled, got: %v", err)
+	}
+}
+
+// A Retry-After longer than the backoff allows is clamped: honoured in
+// full, an hour from one webhook held back every alert queued behind it
+// (#198).
+func TestSend_RetryAfterIsClamped(t *testing.T) {
+	const clamp = 40 * time.Millisecond
+	old := maxRetryDelay
+	maxRetryDelay = clamp
+	t.Cleanup(func() { maxRetryDelay = old })
+
+	var calls int32
+	var first, second atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch atomic.AddInt32(&calls, 1) {
+		case 1:
+			first.Store(time.Now().UnixNano())
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+		case 2:
+			second.Store(time.Now().UnixNano())
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	// Honoured in full, the next attempt would be an hour away.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := Send(ctx, config.WebhookConfig{URL: srv.URL, Format: config.FormatJSON}, []byte(`{}`)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if gap := time.Duration(second.Load() - first.Load()); gap > time.Second {
+		t.Errorf("the next attempt came %v after Retry-After: 3600; want no later than %v", gap, clamp)
+	}
+}
+
+// Send stops once the alert is too old to be useful, whatever retries and
+// Retry-After values are left (#198).
+func TestSend_StopsAtItsDeadline(t *testing.T) {
+	deadline := 150 * time.Millisecond
+	old := sendDeadline
+	sendDeadline = deadline
+	t.Cleanup(func() { sendDeadline = old })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+
+	started := time.Now()
+	err := Send(context.Background(), config.WebhookConfig{URL: srv.URL, Format: config.FormatJSON}, []byte(`{}`))
+	if err == nil {
+		t.Fatal("Send delivered to a webhook that always answers 429")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want it to say the alert was abandoned as too old", err)
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Errorf("Send kept trying for %v, want it to stop at %v", took, deadline)
+	}
+}
+
+// The caller's own deadline is reported as theirs, not as Send giving up.
+func TestSend_CallersDeadlineIsReportedAsSuch(t *testing.T) {
+	old := sendDeadline
+	sendDeadline = time.Hour
+	t.Cleanup(func() { sendDeadline = old })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := Send(ctx, config.WebhookConfig{URL: srv.URL, Format: config.FormatJSON}, []byte(`{}`))
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "too late to be useful") {
+		t.Errorf("err = %v, want the caller's deadline without Send's giving-up message", err)
 	}
 }
