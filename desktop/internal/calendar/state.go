@@ -32,6 +32,9 @@ type State struct {
 	mu      sync.Mutex
 	path    string
 	entries map[string]stateEntry // key: uid::minutes
+	// before_save, when set, runs at the start of every save. Tests count
+	// writes with it.
+	before_save func()
 }
 
 // LoadState reads (or creates) the state file at dir/state.json.
@@ -65,26 +68,52 @@ func (s *State) HasSent(uid string, minutesBefore int) bool {
 	return ok
 }
 
-// MarkSent records that the reminder for the occurrence key (Meeting.Key())
-// of a meeting starting at start was sent at now, and flushes to disk.
+// Sent is one reminder to record: the occurrence key (Meeting.Key()) of a
+// meeting starting at Start, and how many minutes before it the reminder
+// asked for.
+type Sent struct {
+	Key           string
+	Start         time.Time
+	MinutesBefore int
+}
+
+// MarkSent records that one reminder was sent at now, and flushes to disk.
 func (s *State) MarkSent(key string, start time.Time, minutesBefore int, now time.Time) error {
+	return s.MarkSentBatch([]Sent{{Key: key, Start: start, MinutesBefore: minutesBefore}}, now)
+}
+
+// MarkSentBatch records every reminder in sent as sent at now and flushes to
+// disk once. The engine records a whole check this way after sending it, so
+// a check that reminds about several meetings does not rewrite the file once
+// per reminder (#199).
+func (s *State) MarkSentBatch(sent []Sent, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries[stateKey(key, minutesBefore)] = stateEntry{SentAt: now, Start: start}
+	if len(sent) == 0 {
+		return nil
+	}
+	for _, r := range sent {
+		s.entries[stateKey(r.Key, r.MinutesBefore)] = stateEntry{SentAt: now, Start: r.Start}
+	}
 	return s.save()
 }
 
-// Prune removes the entries whose reminder can no longer be due at now and
-// saves.
+// Prune removes the entries whose reminder can no longer be due at now. It
+// saves only when it removed one: the engine calls it on every check, and an
+// idle check must not rewrite the file (#199).
 func (s *State) Prune(now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.prune(now)
+	if s.prune(now) == 0 {
+		return nil
+	}
 	return s.save()
 }
 
-// prune drops the entries whose reminder can no longer be due at now.
-func (s *State) prune(now time.Time) {
+// prune drops the entries whose reminder can no longer be due at now and
+// returns how many it removed.
+func (s *State) prune(now time.Time) int {
+	removed := 0
 	for k, v := range s.entries {
 		// A reminder stays due until the late window after its meeting
 		// starts, so an entry that knows the start is kept until
@@ -97,11 +126,16 @@ func (s *State) prune(now time.Time) {
 		}
 		if kept_from.Add(statePruneAge).Before(now) {
 			delete(s.entries, k)
+			removed++
 		}
 	}
+	return removed
 }
 
 func (s *State) save() error {
+	if s.before_save != nil {
+		s.before_save()
+	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
