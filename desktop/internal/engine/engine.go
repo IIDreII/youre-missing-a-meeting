@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/atomicfile"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/calendar"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/webhook"
@@ -86,13 +87,14 @@ type Engine struct {
 	refresh_mu      sync.Mutex
 	refresh_waiters []chan struct{} // closed when the next fetch finishes; see Refresh
 
-	pause_mu      sync.Mutex
-	pause_until   time.Time // zero = not paused; PausedIndefinitely = until resumed
-	pause_file    string    // path for persistent pause state; "" = no persistence
-	snoozeMu      sync.Mutex
-	snoozed       map[string]time.Time // Meeting.Key() → remind again at
-	snooze_file   string               // path for persistent snooze state; "" = no persistence
-	agendaSentDay int                  // day-of-year when daily agenda was last sent
+	pause_mu       sync.Mutex
+	pause_until    time.Time  // zero = not paused; PausedIndefinitely = until resumed
+	pause_file     string     // path for persistent pause state; "" = no persistence
+	snooze_save_mu sync.Mutex // orders snooze file writes
+	snoozeMu       sync.Mutex
+	snoozed        map[string]time.Time // Meeting.Key() → remind again at
+	snooze_file    string               // path for persistent snooze state; "" = no persistence
+	agendaSentDay  int                  // day-of-year when daily agenda was last sent
 	// now_fn is the wall clock the engine reasons with; tests replace it to
 	// make the clock jump the way a machine waking from sleep does.
 	now_fn func() time.Time
@@ -325,6 +327,11 @@ func (e *Engine) save_snooze() {
 	if e.snooze_file == "" {
 		return
 	}
+	// Marshal and write under one lock, so two saves cannot land in the
+	// wrong order and leave the older map on disk (#207). snoozeMu is not
+	// held across the write: dispatch reads the map.
+	e.snooze_save_mu.Lock()
+	defer e.snooze_save_mu.Unlock()
 	e.snoozeMu.Lock()
 	data, err := json.Marshal(e.snoozed)
 	e.snoozeMu.Unlock()
@@ -332,7 +339,7 @@ func (e *Engine) save_snooze() {
 		log.Printf("snooze marshal: %v", err)
 		return
 	}
-	if err = os.WriteFile(e.snooze_file, data, 0o600); err != nil {
+	if err = atomicfile.WriteFile(e.snooze_file, data, 0o600); err != nil {
 		log.Printf("snooze save: %v", err)
 	}
 }
@@ -681,8 +688,14 @@ func (e *Engine) deliver(ctx context.Context, a calendar.Alert) {
 func (e *Engine) next_snooze_expiry() (time.Time, bool) {
 	e.snoozeMu.Lock()
 	defer e.snoozeMu.Unlock()
+	// A snooze that has run out but was kept (see fire_expired_snoozes) is
+	// looked at on every check; it must not wake the loop in a busy cycle.
+	now := e.Now()
 	var earliest time.Time
 	for _, until := range e.snoozed {
+		if !until.After(now) {
+			continue
+		}
 		if earliest.IsZero() || until.Before(earliest) {
 			earliest = until
 		}
@@ -692,16 +705,29 @@ func (e *Engine) next_snooze_expiry() (time.Time, bool) {
 
 // fire_expired_snoozes re-announces every meeting whose snooze has run out.
 func (e *Engine) fire_expired_snoozes(ctx context.Context, meetings []calendar.Meeting, now time.Time) {
+	known := make(map[string]bool, len(meetings))
+	for _, m := range meetings {
+		known[m.Key()] = true
+	}
 	var expired []string
+	dropped := false
 	e.snoozeMu.Lock()
 	for key, until := range e.snoozed {
-		if !until.After(now) {
-			expired = append(expired, key)
-			delete(e.snoozed, key)
+		if until.After(now) {
+			continue
 		}
+		// A meeting missing from the data, after a restart with the feed
+		// unreachable, may be back at the next check: keep its snooze for
+		// as long as meetings are held (#207).
+		if !known[key] && now.Sub(until) < keep_past {
+			continue
+		}
+		expired = append(expired, key)
+		delete(e.snoozed, key)
+		dropped = true
 	}
 	e.snoozeMu.Unlock()
-	if len(expired) == 0 {
+	if !dropped {
 		return
 	}
 	e.save_snooze()
