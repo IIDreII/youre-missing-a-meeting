@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/redirect"
 )
 
 const (
@@ -35,6 +36,10 @@ var sendDeadline = 2 * time.Minute
 // Tests set this to a very small value to avoid slow sleeps.
 var initRetryDelay = time.Second
 
+// webhook_transport is nil, meaning Go's default. Tests substitute one that
+// trusts their TLS server.
+var webhook_transport http.RoundTripper
+
 // Send posts payload to the webhook described by cfg.
 // It retries on rate-limit (429), server errors (5xx) and transport failures
 // (DNS, connection refused or reset, timeouts) with exponential backoff, and
@@ -44,7 +49,10 @@ func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, sendDeadline)
 	defer cancel()
-	client := &http.Client{Timeout: requestTimeout}
+	// A redirect must not carry the custom headers to another host, nor
+	// step down from https to http (#208).
+	client := &http.Client{Timeout: requestTimeout, CheckRedirect: redirect.Check(len(cfg.Headers) > 0)}
+	client.Transport = webhook_transport
 	delay := initRetryDelay
 	var lastErr error
 
@@ -177,7 +185,12 @@ func doSend(ctx context.Context, client *http.Client, cfg config.WebhookConfig, 
 		}
 		return err
 	}
-	defer resp.Body.Close()
+	// Drain what is left of the body, within reason, so the connection can
+	// be reused (#208): closing an unread body throws the connection away.
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
