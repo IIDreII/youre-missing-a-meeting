@@ -12,14 +12,16 @@ import (
 )
 
 type fake_backend struct {
-	rel        Release
-	fetch_err  error
-	dl_err     error
-	inst_err   error
-	downloads  int
-	path       string // where the fake download wrote the file
-	installed  string
-	relaunched bool
+	rel       Release
+	fetch_err error
+	dl_err    error
+	inst_err  error
+	downloads int
+	path      string // where the fake download wrote the file
+	// writable_err is what the app's install location reports.
+	writable_err error
+	installed    string
+	relaunched   bool
 }
 
 func new_test_service(t *testing.T, b *fake_backend, auto bool) *Service {
@@ -30,6 +32,7 @@ func new_test_service(t *testing.T, b *fake_backend, auto bool) *Service {
 		Current:      "1.0.0",
 		Dir:          dir,
 		AutoDownload: func() bool { return auto },
+		Writable:     func() error { return b.writable_err },
 		GOOS:         "linux",
 		GOARCH:       "amd64",
 		Fetch:        func(context.Context) (Release, error) { return b.rel, b.fetch_err },
@@ -120,8 +123,8 @@ func TestService_AvailableThenManualDownloadAndInstall(t *testing.T) {
 	if s.Snapshot().State != StateReady || b.downloads != 1 {
 		t.Errorf("recheck lost the download: %+v", s.Snapshot())
 	}
-	if s.due(time.Hour) {
-		t.Error("no checks while an update waits to be installed")
+	if !s.due(0) {
+		t.Error("an update waiting to be installed must not stop later checks (#210)")
 	}
 }
 
@@ -194,6 +197,117 @@ func TestService_InstallRefusesChangedDownload(t *testing.T) {
 				t.Fatalf("after a fresh download: install err %v, installed %q", err, b.installed)
 			}
 		})
+	}
+}
+
+// A check that fails while an update waits to be installed keeps the
+// download and says so; it used to throw the download away (#210).
+func TestService_FailedCheckKeepsReadyDownload(t *testing.T) {
+	b := &fake_backend{rel: newer_release()}
+	s := new_test_service(t, b, true)
+	s.Check(context.Background())
+
+	b.fetch_err = errors.New("offline")
+	s.Check(context.Background())
+
+	snap := s.Snapshot()
+	if snap.State != StateReady || snap.Latest != "v1.1.0" || !snap.CanInstall || snap.Progress != 1 {
+		t.Fatalf("a failed check lost the ready update: %+v", snap)
+	}
+	if snap.CheckErr == "" || snap.Err != "" {
+		t.Errorf("warning %q, error %q; want a warning that the check failed and no error", snap.CheckErr, snap.Err)
+	}
+	if _, err := os.Stat(b.path); err != nil {
+		t.Errorf("the download was deleted: %v", err)
+	}
+	if _, err := s.Install(); err != nil || b.installed != b.path {
+		t.Errorf("the kept update did not install: %v %q", err, b.installed)
+	}
+}
+
+// A successful check while an update waits keeps it when it is still the
+// newest, and clears the warning left by an earlier failure.
+func TestService_CheckKeepsReadyDownloadWhenStillNewest(t *testing.T) {
+	b := &fake_backend{rel: newer_release()}
+	s := new_test_service(t, b, true)
+	s.Check(context.Background())
+	b.fetch_err = errors.New("offline")
+	s.Check(context.Background())
+
+	b.fetch_err = nil
+	s.Check(context.Background())
+
+	snap := s.Snapshot()
+	if snap.State != StateReady || snap.CheckErr != "" || b.downloads != 1 {
+		t.Errorf("recheck: %+v, downloads %d; want the same download kept and no warning", snap, b.downloads)
+	}
+}
+
+// A newer release found while an update waits supersedes the waiting
+// download, which is deleted (#210).
+func TestService_NewerReleaseSupersedesReadyDownload(t *testing.T) {
+	b := &fake_backend{rel: newer_release()}
+	s := new_test_service(t, b, false)
+	s.Check(context.Background())
+	s.Download(context.Background())
+	first := b.path
+
+	b.rel = Release{Tag: "v1.2.0", URL: "https://example.com/v1.2.0", Assets: []Asset{
+		{Name: "ymm_1.2.0_linux_amd64.tar.gz"},
+	}}
+	s.Check(context.Background())
+
+	if snap := s.Snapshot(); snap.State != StateAvailable || snap.Latest != "v1.2.0" || !snap.CanInstall || b.downloads != 1 {
+		t.Fatalf("after a newer release: %+v, downloads %d", snap, b.downloads)
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Errorf("the superseded download is still on disk (stat err: %v)", err)
+	}
+	s.Download(context.Background())
+	if _, err := s.Install(); err != nil || b.installed == "" || b.installed == first {
+		t.Errorf("the new release did not install: %v %q", err, b.installed)
+	}
+}
+
+// Checks keep running while an update waits to be installed (#210).
+func TestService_DueWhileReady(t *testing.T) {
+	b := &fake_backend{rel: newer_release()}
+	s := new_test_service(t, b, true)
+	s.Check(context.Background())
+	if s.due(time.Hour) {
+		t.Fatal("a check has just run")
+	}
+	clock := s.opts.Now()
+	s.opts.Now = func() time.Time { return clock.Add(24 * time.Hour) }
+	if !s.due(time.Hour) {
+		t.Error("no check is due a day later while the update waits")
+	}
+}
+
+// Where the app cannot be replaced, nothing is downloaded: the install
+// would fail the same way after the download (#210).
+func TestService_NothingDownloadedWhereTheAppCannotBeReplaced(t *testing.T) {
+	b := &fake_backend{rel: newer_release(), writable_err: ErrNotWritable}
+	s := new_test_service(t, b, true)
+	s.Check(context.Background())
+
+	snap := s.Snapshot()
+	if snap.State != StateAvailable || snap.Latest != "v1.1.0" || snap.CanInstall || b.downloads != 0 {
+		t.Fatalf("%+v, downloads %d", snap, b.downloads)
+	}
+	if !strings.Contains(snap.Err, "can't update itself") {
+		t.Errorf("message %q does not say why", snap.Err)
+	}
+	s.Download(context.Background())
+	if b.downloads != 0 {
+		t.Error("Download should do nothing")
+	}
+
+	// Once the location can be written, the same release downloads.
+	b.writable_err = nil
+	s.Check(context.Background())
+	if snap := s.Snapshot(); snap.State != StateReady || b.downloads != 1 {
+		t.Errorf("after the location became writable: %+v, downloads %d", snap, b.downloads)
 	}
 }
 
@@ -327,7 +441,7 @@ func TestFriendly(t *testing.T) {
 
 func TestNewService_Defaults(t *testing.T) {
 	s := NewService(Options{Current: "dev"})
-	if s.opts.Fetch == nil || s.opts.Download == nil || s.opts.Install == nil || s.opts.GOOS == "" || s.opts.AutoDownload() {
+	if s.opts.Fetch == nil || s.opts.Download == nil || s.opts.Install == nil || s.opts.GOOS == "" || s.opts.AutoDownload() || s.opts.Writable == nil {
 		t.Error("defaults not filled in")
 	}
 	if s.Snapshot().Current != "dev" {

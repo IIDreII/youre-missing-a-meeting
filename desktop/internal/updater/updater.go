@@ -44,9 +44,17 @@ func (r Release) asset_named(name string) (Asset, bool) {
 	return Asset{}, false
 }
 
-// http_client is shared by every request the updater makes. Downloads set
-// their own deadline through the context.
+// http_client is shared by the requests the updater makes for release
+// metadata, the checksum manifest and its bundle. Its timeout covers the
+// whole exchange, the body included. The update archive is fetched with
+// download_client instead (download.go).
 var http_client = &http.Client{Timeout: 10 * time.Minute}
+
+// download_client fetches the update archive. It has no Timeout of its own:
+// http.Client.Timeout covers reading the body too, so a large update on a
+// slow link was cut off after ten minutes (#210). A download that stops
+// making progress is given up by the stall guard in download.go instead.
+var download_client = &http.Client{}
 
 // LatestTag fetches the latest release tag (e.g. "v1.2.3") from GitHub.
 func LatestTag() (string, error) {
