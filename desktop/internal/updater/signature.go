@@ -114,14 +114,24 @@ func parse_bundle_json(data []byte) (verify.SignedEntity, error) {
 	return &b, nil
 }
 
+// sct_threshold is how many signed certificate timestamps the certificate
+// that signed a release must carry, each from a certificate transparency
+// log in the trust root. Cosign requires one by default; without the check
+// a certificate that was never logged is accepted (#203). Tests that sign
+// with sigstore-go's virtual Sigstore, whose certificates carry none, set
+// it to 0.
+var sct_threshold = 1
+
 // verify_entity checks entity (a parsed bundle) against the policy: a valid
-// signature over manifest, the release workflow's identity and issuer, and
-// a transparency log entry with a timestamp inside the certificate's
-// validity.
+// signature over manifest, the release workflow's identity and issuer, a
+// transparency log entry with a timestamp inside the certificate's
+// validity, and a signed certificate timestamp on the signing certificate.
 func verify_entity(entity verify.SignedEntity, manifest []byte, tag string, trust root.TrustedMaterial) error {
-	verifier, err := verify.NewVerifier(trust,
-		verify.WithTransparencyLog(1),
-		verify.WithObserverTimestamps(1))
+	options := []verify.VerifierOption{verify.WithTransparencyLog(1), verify.WithObserverTimestamps(1)}
+	if sct_threshold > 0 {
+		options = append(options, verify.WithSignedCertificateTimestamps(sct_threshold))
+	}
+	verifier, err := verify.NewVerifier(trust, options...)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrNoTrustRoot, err)
 	}
