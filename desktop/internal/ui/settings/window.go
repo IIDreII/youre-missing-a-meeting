@@ -72,6 +72,7 @@ type state struct {
 	// pane_scroll is the current pane's scroll container; rebuild_pane
 	// copies its offset to the new one.
 	pane_scroll *container.Scroll
+	pane_gate   *w.RefreshGate
 	sidebar     map[string]*w.SidebarItem
 	builders    map[string]func() fyne.CanvasObject
 
@@ -208,7 +209,9 @@ func (s *state) show_pane(name string) {
 // The scroll position is kept, so the pane does not jump to the top (#205).
 func (s *state) rebuild_pane() {
 	content := s.builders[s.pane]()
-	scroll := container.NewVScroll(w.Inset(content, 16, 18, 20, 18))
+	gate := w.NewRefreshGate(w.Inset(content, 16, 18, 20, 18))
+	scroll := container.NewVScroll(gate)
+	s.pane_gate = gate
 	if old := s.pane_scroll; old != nil {
 		offset := old.Offset
 		scroll.Resize(old.Size())
@@ -222,10 +225,12 @@ func (s *state) rebuild_pane() {
 // relayout lays the current pane out again after a child was hidden or shown,
 // without building it anew.
 func (s *state) relayout() {
-	if s.pane_scroll != nil {
-		s.pane_scroll.Content.Refresh()
-		s.pane_scroll.Refresh()
+	if s.pane_gate == nil || s.pane_scroll == nil {
+		return
 	}
+	// The scroll's Refresh updates its bars and then refreshes its content,
+	// which the gate keeps from reaching every widget.
+	s.pane_gate.Light(s.pane_scroll.Refresh)
 }
 
 func (s *state) build_sidebar(indicator *w.SavedIndicator) fyne.CanvasObject {
