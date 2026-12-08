@@ -101,9 +101,15 @@ func FetchConditional(ctx context.Context, rawURL string, auth *FetchAuth, prev 
 		return nil, Validators{}, false, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 
-	body, err = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
 		return nil, Validators{}, false, fmt.Errorf("read body: %w", err)
+	}
+
+	// One byte more than the limit was read: the feed is bigger, and events
+	// past the cut would be dropped without a word (#207).
+	if len(body) > maxBodyBytes {
+		return nil, Validators{}, false, fmt.Errorf("feed is larger than %d MB; it was not read", maxBodyBytes>>20)
 	}
 
 	if isHTMLPage(body) {
