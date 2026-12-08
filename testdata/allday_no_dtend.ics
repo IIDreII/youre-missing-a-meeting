@@ -1,0 +1,10 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Kit//Fictional all-day readback//EN
+BEGIN:VEVENT
+UID:fictional-1@kit.example.test
+DTSTAMP:20261206T000000Z
+SUMMARY:Fictional delivery window
+DTSTART;VALUE=DATE:20270110
+END:VEVENT
+END:VCALENDAR
