@@ -25,13 +25,15 @@ done
 iconutil -c icns AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 rm -rf AppIcon.iconset
 
+# The bundle id is the app id (app_id in cmd/ymm/startup_error.go) and the
+# LaunchAgent label (internal/autostart/autostart_darwin.go) (#210).
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>ymm</string>
-  <key>CFBundleIdentifier</key><string>com.github.dirtybirthdaycake.ymm</string>
+  <key>CFBundleIdentifier</key><string>com.dirtybirthdaycake.ymm</string>
   <key>CFBundleName</key><string>You're Missing a Meeting</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleVersion</key><string>${bundle_version}</string>
