@@ -148,7 +148,9 @@ func (e *Engine) Start() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
-	e.webhooks.Store(new_webhook_sender(ctx, &e.wg))
+	// The sender does not use ctx: its sends must outlive the run, which
+	// Stop ends before it gives the queues their grace (#193).
+	e.webhooks.Store(new_webhook_sender(context.Background()))
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -164,16 +166,21 @@ func (e *Engine) Start() {
 }
 
 // Stop shuts down the engine and waits for it to exit. It is safe to call on
-// an engine that was never started, and to call more than once.
+// an engine that was never started, and to call more than once. Webhook
+// alerts that were queued get a short grace period to go out (#193).
 func (e *Engine) Stop() {
 	e.runMu.Lock()
 	defer e.runMu.Unlock()
 	if e.cancel == nil {
 		return
 	}
+	// End the run first: no more alerts are dispatched, so the queues can
+	// only shrink from here.
 	e.cancel()
 	e.wg.Wait()
-	e.webhooks.Store(nil)
+	if s := e.webhooks.Swap(nil); s != nil {
+		s.flush(webhook_grace)
+	}
 	e.cancel = nil
 }
 
@@ -547,8 +554,11 @@ func (e *Engine) dispatch_all(ctx context.Context, reminders []calendar.Reminder
 		e.deliver(ctx, a)
 	}
 
-	// Record after sending so a crash mid-send doesn't suppress the reminder.
-	// One write covers the whole check (#199).
+	// Record once the alert has been handed to every channel: a crash before
+	// that replays the reminder. For a webhook that is only a queue entry,
+	// so Stop gives the queues time to finish rather than cancel a send in
+	// flight, which would lose the alert for good (#193). One write covers
+	// the whole check (#199).
 	var sent []calendar.Sent
 	for _, r := range reminders {
 		key := r.Meeting.Key()

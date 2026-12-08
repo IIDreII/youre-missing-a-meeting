@@ -155,6 +155,11 @@ func (s *state) build_updates() fyne.CanvasObject {
 			msg.Ellipsis = true
 			items = append(items, msg)
 		}
+		if snap.CheckErr != "" {
+			msg := w.NewStyledText(snap.CheckErr, theme.TextCaption, theme.ColorAlert)
+			msg.Ellipsis = true
+			items = append(items, msg)
+		}
 		if snap.Latest != "" && snap.ReleaseURL != "" {
 			release_url := snap.ReleaseURL
 			items = append(items, w.NewButton("What's new in "+plain_version(snap.Latest), w.ButtonLink, func() { s.open_link(release_url) }))
@@ -195,6 +200,13 @@ func (s *state) build_update_status() fyne.CanvasObject {
 		if snap.Err != "" {
 			return w.NewListRow("Couldn't install "+plain_version(snap.Latest), "Install it from the releases page",
 				w.NewButton("Open releases", w.ButtonSmall, releases))
+		}
+		if snap.CheckErr != "" {
+			// The download is kept and can be installed; it may not be the
+			// newest (#210).
+			return w.NewListRow("Update ready: "+plain_version(snap.Latest), "A check for a newer update failed",
+				w.NewButton("Install", w.ButtonPrimary, func() { s.confirm_install(ctl) }),
+				w.NewButton("Check again", w.ButtonSmall, ctl.Check))
 		}
 		return w.NewListRow("Update ready: "+plain_version(snap.Latest), "Installing restarts the app",
 			w.NewButton("Install", w.ButtonPrimary, func() { s.confirm_install(ctl) }))

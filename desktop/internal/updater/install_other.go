@@ -6,3 +6,5 @@ package updater
 func Install(string) (RelaunchFunc, error) {
 	return nil, ErrUnsupported
 }
+
+func check_writable() error { return ErrUnsupported }

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
 )
@@ -112,6 +114,103 @@ func TestFileSHA256(t *testing.T) {
 	}
 	if _, err := file_sha256(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("a missing file hashed without an error")
+	}
+}
+
+// stalled_release returns a signed test release whose archive is served by
+// archive_srv, with manifest_sum as the archive's checksum in its manifest.
+func stalled_release(t *testing.T, archive_srv, manifest_sum string) (Release, Asset) {
+	t.Helper()
+	vs := test_sigstore(t)
+	manifest := []byte(manifest_sum + "  ymm_1.2.3_linux_amd64.tar.gz\n")
+	rel := release_server(t, "v1.2.3", map[string][]byte{
+		test_manifest_name: manifest,
+		test_bundle_name:   sign_manifest(t, vs, release_identity("v1.2.3"), release_oidc_issuer, manifest),
+	})
+	rel.Assets = append(rel.Assets, Asset{Name: "ymm_1.2.3_linux_amd64.tar.gz", URL: archive_srv + "/asset"})
+	asset, _ := PickAsset(rel, "linux", "amd64")
+	return rel, asset
+}
+
+func set_stall(t *testing.T, stall time.Duration) {
+	t.Helper()
+	old := download_stall
+	download_stall = stall
+	t.Cleanup(func() { download_stall = old })
+}
+
+// A download that stops making progress is given up, and says so (#210).
+func TestDownload_StalledIsGivenUp(t *testing.T) {
+	set_stall(t, 100*time.Millisecond)
+	finish := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("start"))
+		w.(http.Flusher).Flush()
+		<-finish
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(finish) }) // runs first: srv.Close waits for handlers
+	rel, asset := stalled_release(t, srv.URL, sha([]byte("never finishes")))
+
+	started := time.Now()
+	_, err := Download(context.Background(), rel, asset, filepath.Join(t.TempDir(), "updates"), nil)
+	if !errors.Is(err, ErrDownloadStalled) {
+		t.Fatalf("err = %v, want ErrDownloadStalled", err)
+	}
+	if waited := time.Since(started); waited > 10*time.Second {
+		t.Errorf("giving up took %v", waited)
+	}
+}
+
+// A slow download that keeps making progress is not cut off, however long
+// it takes in all: the shared client's ten-minute timeout does not apply
+// to it (#210).
+func TestDownload_SlowButProgressingIsNotCutOff(t *testing.T) {
+	payload := []byte("slow ymm")
+	const pause = 250 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for _, b := range payload {
+			_, _ = w.Write([]byte{b})
+			w.(http.Flusher).Flush()
+			time.Sleep(pause)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct {
+		name  string
+		stall time.Duration
+	}{
+		{"longer than any pause", 4 * pause},
+		{"no stall guard", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set_stall(t, tc.stall)
+			rel, asset := stalled_release(t, srv.URL, sha(payload))
+			started := time.Now()
+			dl, err := Download(context.Background(), rel, asset, filepath.Join(t.TempDir(), "updates"), nil)
+			if err != nil {
+				t.Fatalf("download: %v", err)
+			}
+			if took := time.Since(started); took < 4*pause {
+				t.Errorf("finished in %v: the pauses did not add up, so this proved nothing", took)
+			}
+			if got, _ := os.ReadFile(dl.Path); !bytes.Equal(got, payload) {
+				t.Errorf("downloaded %q", got)
+			}
+		})
+	}
+}
+
+// A permission error anywhere becomes ErrNotWritable; other errors are
+// returned as they are (#210).
+func TestNotWritable(t *testing.T) {
+	if err := not_writable(fs.ErrPermission); !errors.Is(err, ErrNotWritable) {
+		t.Errorf("a permission error: %v, want ErrNotWritable", err)
+	}
+	plain := errors.New("disk on fire")
+	if err := not_writable(plain); err != plain {
+		t.Errorf("another error: %v, want it unchanged", err)
 	}
 }
 
