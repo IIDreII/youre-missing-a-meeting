@@ -26,7 +26,8 @@ type rawEvent struct {
 	isAllDay     bool
 	rrule        string
 	exdates      []time.Time
-	recurrenceID time.Time // non-zero means this is an override
+	rdates       []time.Time // further occurrences named by RDATE lines
+	recurrenceID time.Time   // non-zero means this is an override
 	// original_start identifies an occurrence of a recurring event: its
 	// RECURRENCE-ID, or the start the rule gave it. Zero for single events.
 	original_start time.Time
@@ -169,6 +170,11 @@ func parseVEvent(ev *ics.VEvent, vtimezones map[string]*time.Location, local *ti
 		} else {
 			re.end = re.start
 		}
+	} else if re.isAllDay {
+		// RFC 5545 3.6.1: an all-day event with neither DTEND nor DURATION
+		// lasts one day. With no end it counted as over at midnight for the
+		// next meeting, change detection and snooze (#206).
+		re.end = re.start.AddDate(0, 0, 1)
 	} else {
 		re.end = re.start
 	}
@@ -200,8 +206,11 @@ func parseVEvent(ev *ics.VEvent, vtimezones map[string]*time.Location, local *ti
 	}
 
 	for _, p := range ev.Properties {
-		if p.IANAToken == string(ics.ComponentPropertyExdate) {
-			re.exdates = append(re.exdates, parseExdates(p, vtimezones, local)...)
+		switch p.IANAToken {
+		case string(ics.ComponentPropertyExdate):
+			re.exdates = append(re.exdates, parseDateList(p, vtimezones, local)...)
+		case string(ics.ComponentPropertyRdate):
+			re.rdates = append(re.rdates, parseDateList(p, vtimezones, local)...)
 		}
 	}
 
@@ -217,14 +226,15 @@ func parseVEvent(ev *ics.VEvent, vtimezones map[string]*time.Location, local *ti
 	return re, nil
 }
 
-// parseExdates reads every date on one EXDATE line. RFC 5545 allows a
-// comma-separated list (EXDATE:20261205T100000Z,20261206T100000Z); each value
-// is parsed with the line's TZID/VALUE parameters. Unreadable values are
-// skipped so one bad date does not drop the others.
-func parseExdates(p ics.IANAProperty, vtimezones map[string]*time.Location, local *time.Location) []time.Time {
+// parseDateList reads every date on one EXDATE or RDATE line. RFC 5545
+// allows a comma-separated list (EXDATE:20261205T100000Z,20261206T100000Z);
+// each value is parsed with the line's TZID/VALUE parameters. An RDATE of
+// the PERIOD form stands for its start. Unreadable values are skipped so one
+// bad date does not drop the others.
+func parseDateList(p ics.IANAProperty, vtimezones map[string]*time.Location, local *time.Location) []time.Time {
 	var out []time.Time
 	for _, v := range strings.Split(p.Value, ",") {
-		v = strings.TrimSpace(v)
+		v, _, _ = strings.Cut(strings.TrimSpace(v), "/")
 		if v == "" {
 			continue
 		}

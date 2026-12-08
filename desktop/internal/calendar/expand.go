@@ -34,7 +34,8 @@ func expandRecurrences(events []rawEvent) []rawEvent {
 // the occurrences that overlap [from, until], i.e. that end after from and
 // start no later than until. Single events are passed through untouched.
 func expandRecurrencesIn(events []rawEvent, from, until time.Time) []rawEvent {
-	// Separate masters (have RRULE) from overrides (have RECURRENCE-ID).
+	// Separate masters (they have an RRULE or RDATEs) from overrides (they
+	// have a RECURRENCE-ID).
 	type masterKey struct{ uid string }
 	masters := map[masterKey]rawEvent{}
 	overrides := map[string][]rawEvent{} // keyed by uid
@@ -46,7 +47,7 @@ func expandRecurrencesIn(events []rawEvent, from, until time.Time) []rawEvent {
 			overrides[ev.uid] = append(overrides[ev.uid], ev)
 			continue
 		}
-		if ev.rrule != "" {
+		if ev.rrule != "" || len(ev.rdates) > 0 {
 			masters[masterKey{ev.uid}] = ev
 			continue
 		}
@@ -112,21 +113,44 @@ func expandMaster(master rawEvent, from, until time.Time) []rawEvent {
 	until_in_zone(r, master.rrule, master.start.Location())
 
 	set := rrule.Set{}
-	set.RRule(r)
+	if master.rrule != "" {
+		r, err := rrule.StrToRRule(master.rrule)
+		if err != nil {
+			// Treat unparseable RRULE as a single event.
+			return []rawEvent{master}
+		}
+		r.DTStart(master.start)
+		set.RRule(r)
+	} else {
+		// No rule: the event happens at its start and on each RDATE (#206).
+		set.RDate(master.start)
+	}
+	for _, rdate := range master.rdates {
+		set.RDate(rdate)
+	}
 	for _, exdt := range master.exdates {
 		set.ExDate(exdt)
 	}
 
 	times := set.Between(from, until, true)
 	duration := master.end.Sub(master.start)
+	days := all_day_days(master)
 
 	out := make([]rawEvent, 0, len(times))
 	for _, t := range times {
 		occ := master
 		occ.start = t
-		occ.end = t.Add(duration)
+		// An all-day occurrence ends at local midnight whole days later, so
+		// the day the clocks go back is 25 hours long; adding a fixed
+		// duration ended it at 23:00 (#206).
+		if days > 0 {
+			occ.end = t.AddDate(0, 0, days)
+		} else {
+			occ.end = t.Add(duration)
+		}
 		occ.original_start = t
 		occ.rrule = "" // expanded occurrence is not itself recurring
+		occ.rdates = nil
 		occ.exdates = nil
 		out = append(out, occ)
 	}

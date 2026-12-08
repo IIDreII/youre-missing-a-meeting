@@ -301,7 +301,9 @@ OUTLOOK_ALERTS_WEBHOOK_URL=https://hooks.slack.com/services/...
 OUTLOOK_ALERTS_WEBHOOK_FORMAT=slack
 
 # Zone used to display times and to place all-day / floating events.
-# Leave unset to use the system zone.
+# Leave unset to use the system zone, which is read once at start-up: after
+# travelling, floating and all-day events stay in the old zone until the app
+# restarts. Changing this setting can raise "Moved" alerts for them.
 OUTLOOK_ALERTS_TIMEZONE=America/New_York
 
 # How long after its scheduled time a missed reminder is still delivered
