@@ -548,14 +548,16 @@ func (e *Engine) dispatch_all(ctx context.Context, reminders []calendar.Reminder
 	}
 
 	// Record after sending so a crash mid-send doesn't suppress the reminder.
-	now := e.Now()
+	// One write covers the whole check (#199).
+	var sent []calendar.Sent
 	for _, r := range reminders {
 		key := r.Meeting.Key()
 		for _, mins := range append([]int{r.MinutesBefore}, r.Superseded...) {
-			if err := e.state.MarkSent(key, r.Meeting.Start, mins, now); err != nil {
-				log.Printf("mark sent: %v", err)
-			}
+			sent = append(sent, calendar.Sent{Key: key, Start: r.Meeting.Start, MinutesBefore: mins})
 		}
+	}
+	if err := e.state.MarkSentBatch(sent, e.Now()); err != nil {
+		log.Printf("mark sent: %v", err)
 	}
 }
 
