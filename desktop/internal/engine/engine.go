@@ -381,6 +381,16 @@ func (e *Engine) run(ctx context.Context) {
 func (e *Engine) tick(ctx context.Context) {
 	waiters := e.take_refresh_waiters()
 	defer close_all(waiters)
+
+	// Reminders that are already due go out from the last good copy before
+	// any network call, so a feed server that never answers cannot make
+	// them late (#194).
+	if before := e.UpcomingMeetings(); len(before) > 0 {
+		now := e.Now()
+		e.clear_expired_pause(now)
+		e.fire_due(ctx, before, now)
+	}
+
 	e.setStatus(StatusFetching, nil)
 
 	meetings, err := e.fetchAll(ctx)
@@ -410,13 +420,18 @@ func (e *Engine) tick(ctx context.Context) {
 	for _, c := range changes {
 		e.dispatch_change(ctx, c, now)
 	}
-	reminders := calendar.PendingReminders(meetings, now, e.settings, e.state.HasSent)
-	e.dispatch_all(ctx, reminders)
-	e.fire_expired_snoozes(ctx, meetings, now)
+	e.fire_due(ctx, meetings, now)
 
 	if err = e.state.Prune(now); err != nil {
 		log.Printf("state prune: %v", err)
 	}
+}
+
+// fire_due sends the reminders and expired snoozes due at now.
+func (e *Engine) fire_due(ctx context.Context, meetings []calendar.Meeting, now time.Time) {
+	reminders := calendar.PendingReminders(meetings, now, e.settings, e.state.HasSent)
+	e.dispatch_all(ctx, reminders)
+	e.fire_expired_snoozes(ctx, meetings, now)
 }
 
 // fetchAll refreshes every calendar. A calendar that fails keeps its
@@ -426,8 +441,18 @@ func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 	if len(e.by_calendar) != len(e.settings.Calendars) {
 		e.by_calendar = make([][]calendar.Meeting, len(e.settings.Calendars))
 	}
-	var first_err error
-	for i, cal := range e.settings.Calendars {
+	// Feeds are fetched side by side, so one slow server does not hold up
+	// the others (#194). Each goroutine only reads e.parsed; the results are
+	// stored afterwards on this goroutine.
+	type fetched struct {
+		meetings []calendar.Meeting
+		entry    parsed_feed
+		err      error
+	}
+	cals := e.settings.Calendars
+	results := make([]fetched, len(cals))
+	var wg sync.WaitGroup
+	for i, cal := range cals {
 		var auth *calendar.FetchAuth
 		if cal.BearerToken != "" || cal.Username != "" {
 			auth = &calendar.FetchAuth{
@@ -436,15 +461,31 @@ func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 				Password:    cal.Password,
 			}
 		}
-		meetings, err := e.fetch_one(ctx, cal, auth, i)
-		if err != nil {
+		prev, had := e.parsed[i]
+		wg.Add(1)
+		go func(i int, cal config.CalendarConfig, auth *calendar.FetchAuth, prev parsed_feed, had bool) {
+			defer wg.Done()
+			m, entry, err := e.fetch_feed(ctx, cal, auth, i, prev, had)
+			results[i] = fetched{meetings: m, entry: entry, err: err}
+		}(i, cal, auth, prev, had)
+	}
+	wg.Wait()
+
+	var first_err error
+	for i, cal := range cals {
+		r := results[i]
+		if r.err != nil {
 			if first_err == nil {
-				first_err = fmt.Errorf("%s: %w", calendar_label(cal, i), err)
+				first_err = fmt.Errorf("%s: %w", calendar_label(cal, i), r.err)
 			}
 			continue
 		}
-		e.by_calendar[i] = meetings
-		e.compare_calendar(i, cal, meetings, e.Now())
+		if e.parsed == nil {
+			e.parsed = map[int]parsed_feed{}
+		}
+		e.parsed[i] = r.entry
+		e.by_calendar[i] = r.meetings
+		e.compare_calendar(i, cal, r.meetings, e.Now())
 	}
 	e.forget_removed_calendars()
 	e.save_snapshots()
@@ -459,39 +500,65 @@ func (e *Engine) fetchAll(ctx context.Context) ([]calendar.Meeting, error) {
 
 // parsed_feed is one calendar's parse, valid for the same body and settings.
 type parsed_feed struct {
-	key       string // calendar_fingerprint + body hash
-	parsed_at time.Time
-	meetings  []calendar.Meeting
+	key         string // calendar_fingerprint + body hash
+	fingerprint string // calendar_fingerprint alone: validators belong to it
+	validators  calendar.Validators
+	parsed_at   time.Time
+	meetings    []calendar.Meeting
 }
 
 // reparse_after bounds how long a parse is reused: recurrences are expanded
 // relative to now, so even an unchanged feed is expanded again now and then.
 const reparse_after = time.Hour
 
+// fetch_one is fetch_feed for one calendar, keeping its parse in e.parsed.
+// Loop goroutine only.
 func (e *Engine) fetch_one(ctx context.Context, cal config.CalendarConfig, auth *calendar.FetchAuth, idx int) ([]calendar.Meeting, error) {
-	// calendar.Fetch already strips the URL from its errors.
-	data, err := calendar.Fetch(ctx, cal.URL, auth)
+	prev, had := e.parsed[idx]
+	meetings, entry, err := e.fetch_feed(ctx, cal, auth, idx, prev, had)
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(data)
-	key := calendar_fingerprint(cal) + hex.EncodeToString(sum[:])
+	if e.parsed == nil {
+		e.parsed = map[int]parsed_feed{}
+	}
+	e.parsed[idx] = entry
+	return meetings, nil
+}
+
+// fetch_feed downloads and parses one calendar. It must not touch engine
+// state that other goroutines write: prev is this calendar's cached parse.
+// The feed is requested conditionally while the cached parse is still fresh;
+// a 304 answer reuses it without a download.
+func (e *Engine) fetch_feed(ctx context.Context, cal config.CalendarConfig, auth *calendar.FetchAuth, idx int, prev parsed_feed, had bool) ([]calendar.Meeting, parsed_feed, error) {
+	fp := calendar_fingerprint(cal)
 	now := e.Now()
-	if prev, ok := e.parsed[idx]; ok && prev.key == key && now.Sub(prev.parsed_at) < reparse_after {
-		return prev.meetings, nil
+	var send calendar.Validators
+	if had && prev.fingerprint == fp && now.Sub(prev.parsed_at) < reparse_after {
+		send = prev.validators
+	}
+	// calendar.Fetch already strips the URL from its errors.
+	data, validators, not_modified, err := calendar.FetchConditional(ctx, cal.URL, auth, send)
+	if err != nil {
+		return nil, parsed_feed{}, err
+	}
+	if not_modified {
+		return prev.meetings, prev, nil
+	}
+	sum := sha256.Sum256(data)
+	key := fp + hex.EncodeToString(sum[:])
+	if had && prev.key == key && now.Sub(prev.parsed_at) < reparse_after {
+		prev.validators = validators
+		return prev.meetings, prev, nil
 	}
 	// Recurrences are expanded only over the window the engine keeps (#91);
 	// trim_window still drops single events outside it.
 	meetings, err := calendar.ParseWindow(data, idx, e.Location(), now.Add(-keep_past), now.Add(keep_ahead))
 	if err != nil {
-		return nil, fmt.Errorf("parse failed: %w", err)
+		return nil, parsed_feed{}, fmt.Errorf("parse failed: %w", err)
 	}
 	meetings = trim_window(calendar.ApplyFreeBusy(meetings, cal, idx), now)
-	if e.parsed == nil {
-		e.parsed = map[int]parsed_feed{}
-	}
-	e.parsed[idx] = parsed_feed{key: key, parsed_at: now, meetings: meetings}
-	return meetings, nil
+	return meetings, parsed_feed{key: key, fingerprint: fp, validators: validators, parsed_at: now, meetings: meetings}, nil
 }
 
 // keep_past and keep_ahead bound the meetings the engine holds. Recurrences
