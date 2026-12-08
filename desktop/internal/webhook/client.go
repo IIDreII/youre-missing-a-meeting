@@ -15,24 +15,44 @@ import (
 	"time"
 
 	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/config"
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/redirect"
 )
 
 const (
 	maxRetries     = 5
-	maxRetryDelay  = 30 * time.Second
 	requestTimeout = 15 * time.Second
 )
+
+// maxRetryDelay caps the wait between attempts, including the one a server
+// asks for with Retry-After. A var so tests can shorten it.
+var maxRetryDelay = 30 * time.Second
+
+// sendDeadline bounds one Send, waits and requests included: past it the
+// alert is too old to be useful and is abandoned (#198). A var so tests can
+// shorten it.
+var sendDeadline = 2 * time.Minute
 
 // initRetryDelay is the starting backoff for the retry loop.
 // Tests set this to a very small value to avoid slow sleeps.
 var initRetryDelay = time.Second
 
+// webhook_transport is nil, meaning Go's default. Tests substitute one that
+// trusts their TLS server.
+var webhook_transport http.RoundTripper
+
 // Send posts payload to the webhook described by cfg.
 // It retries on rate-limit (429), server errors (5xx) and transport failures
 // (DNS, connection refused or reset, timeouts) with exponential backoff, and
-// gives up immediately on shutdown or non-retryable errors.
+// gives up immediately on shutdown or non-retryable errors. However often it
+// is asked to retry, it stops at sendDeadline.
 func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
-	client := &http.Client{Timeout: requestTimeout}
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, sendDeadline)
+	defer cancel()
+	// A redirect must not carry the custom headers to another host, nor
+	// step down from https to http (#208).
+	client := &http.Client{Timeout: requestTimeout, CheckRedirect: redirect.Check(len(cfg.Headers) > 0)}
+	client.Transport = webhook_transport
 	delay := initRetryDelay
 	var lastErr error
 
@@ -41,7 +61,7 @@ func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
 			select {
 			case <-ctx.Done():
 				// Keep the last failure so callers see why delivery was retried.
-				return fmt.Errorf("%w (last attempt: %v)", ctx.Err(), lastErr)
+				return gave_up(parent, ctx, lastErr, ctx.Err())
 			case <-time.After(delay):
 			}
 			delay *= 2
@@ -57,7 +77,7 @@ func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
 		lastErr = err
 
 		if ctx.Err() != nil {
-			return err
+			return gave_up(parent, ctx, lastErr, err)
 		}
 
 		var httpErr *httpError
@@ -69,8 +89,14 @@ func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
 		}
 
 		if httpErr.statusCode == http.StatusTooManyRequests {
-			// Respect Retry-After if present.
-			if ra := httpErr.retryAfter; ra > 0 {
+			// Respect Retry-After, but no further than the backoff allows:
+			// honoured in full, an hour from one webhook held back every
+			// alert queued behind it (#198).
+			ra := httpErr.retryAfter
+			if ra > maxRetryDelay {
+				ra = maxRetryDelay
+			}
+			if ra > 0 {
 				delay = ra
 			}
 			continue
@@ -82,6 +108,17 @@ func Send(ctx context.Context, cfg config.WebhookConfig, payload []byte) error {
 		return fmt.Errorf("webhook rejected: %d", httpErr.statusCode)
 	}
 	return fmt.Errorf("webhook: exceeded %d retries: %w", maxRetries, lastErr)
+}
+
+// gave_up reports why Send stopped without delivering. The caller's own
+// cancellation or deadline is returned as it was; running out of Send's
+// time says so.
+func gave_up(parent, ctx context.Context, lastErr, err error) error {
+	if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("webhook: abandoned after %v, too late to be useful (last attempt: %v): %w",
+			sendDeadline, lastErr, err)
+	}
+	return fmt.Errorf("%w (last attempt: %v)", err, lastErr)
 }
 
 // isTransientNetworkError reports whether err is a transport failure that may
@@ -148,7 +185,12 @@ func doSend(ctx context.Context, client *http.Client, cfg config.WebhookConfig, 
 		}
 		return err
 	}
-	defer resp.Body.Close()
+	// Drain what is left of the body, within reason, so the connection can
+	// be reused (#208): closing an unread body throws the connection away.
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil

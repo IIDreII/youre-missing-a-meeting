@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/dirtybirthdaycake/youre-missing-a-meeting/internal/redirect"
 )
 
 const fetchTimeout = 30 * time.Second
@@ -24,6 +26,10 @@ type FetchAuth struct {
 	Password    string
 }
 
+// fetch_transport is nil, meaning Go's default. Tests substitute one that
+// trusts their TLS server.
+var fetch_transport http.RoundTripper
+
 // Fetch downloads an .ics feed from url.
 // It accepts webcal:// links and rejects HTML login pages.
 // URL and any error details are never logged to avoid leaking credentials.
@@ -31,7 +37,11 @@ type FetchAuth struct {
 func Fetch(ctx context.Context, rawURL string, auth *FetchAuth) ([]byte, error) {
 	normalized := normalizeURL(rawURL)
 
-	c := &http.Client{Timeout: fetchTimeout}
+	// A redirect must not carry the feed's credentials to another host, nor
+	// step down from https to http (#208).
+	has_auth := auth != nil && (auth.BearerToken != "" || auth.Username != "")
+	c := &http.Client{Timeout: fetchTimeout, CheckRedirect: redirect.Check(has_auth)}
+	c.Transport = fetch_transport
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalized, nil)
 	if err != nil {
