@@ -19,6 +19,10 @@ var ErrNotWritable = errors.New("the installed app can't be replaced from here; 
 // ErrUnsupported means in-app install is not available for this build.
 var ErrUnsupported = errors.New("in-app install isn't available for this build")
 
+// errUnsupportedEntry means the archive holds an entry that is neither a
+// plain file nor a folder.
+var errUnsupportedEntry = errors.New("update archive holds a link or special file")
+
 // RelaunchFunc finishes an install once the app has quit and released its
 // single-instance lock: it starts the new version or its installer.
 type RelaunchFunc func() error
@@ -26,8 +30,8 @@ type RelaunchFunc func() error
 // max_extract_bytes caps the unpacked size of an update archive.
 const max_extract_bytes = 1 << 30
 
-// extract_tar_gz unpacks archive into dest, refusing any entry that would
-// land outside it.
+// extract_tar_gz unpacks archive into dest, refusing any entry that is not
+// a plain file or folder and any entry that would land outside dest.
 func extract_tar_gz(archive, dest string) error {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -87,24 +91,14 @@ func extract_tar_gz(archive, dest string) error {
 			if written > max_extract_bytes {
 				return errors.New("update archive is too large")
 			}
-		case tar.TypeSymlink:
-			// Only relative links that stay inside the archive. A leading
-			// slash is checked too: Windows does not treat "/etc" as absolute.
-			if filepath.IsAbs(hdr.Linkname) || strings.HasPrefix(hdr.Linkname, "/") || strings.HasPrefix(hdr.Linkname, `\`) {
-				return fmt.Errorf("update archive has an absolute link %q", hdr.Name)
-			}
-			if _, err = inside(root, filepath.Join(filepath.Dir(hdr.Name), hdr.Linkname)); err != nil {
-				return err
-			}
-			if err = os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			if err = os.Symlink(hdr.Linkname, target); err != nil {
-				return err
-			}
+		case tar.TypeXGlobalHeader:
+			// tar's own metadata (a PAX global header); it extracts nothing.
 		default:
-			// Other entry types (devices, hard links) never appear in a
-			// release and are skipped.
+			// Release archives hold only files and folders. A link or a
+			// special file is refused, not skipped: checking where a link
+			// points as text is not enough, because an entry that follows
+			// is written through the link, wherever it leads.
+			return fmt.Errorf("%w: %q", errUnsupportedEntry, hdr.Name)
 		}
 	}
 }

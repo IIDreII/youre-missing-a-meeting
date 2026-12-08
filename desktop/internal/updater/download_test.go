@@ -187,19 +187,49 @@ func TestDownload_Rejects(t *testing.T) {
 // symlink to the rest of it.
 func tar_gz(t *testing.T, entries map[string]string) string {
 	t.Helper()
+	return write_tar_gz(t, func(tw *tar.Writer) error {
+		for name, body := range entries {
+			switch {
+			case strings.HasSuffix(name, "/"):
+				_ = tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o755})
+			case strings.HasPrefix(body, "->"):
+				_ = tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: body[2:]})
+			default:
+				_ = tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(body))})
+				_, _ = tw.Write([]byte(body))
+			}
+		}
+		return nil
+	})
+}
+
+// tar_gz_of builds an archive from headers in the order given, filling each
+// regular file with "x". It is for entries tar_gz has no shorthand for, and
+// for archives whose entry order matters.
+func tar_gz_of(t *testing.T, headers ...tar.Header) string {
+	t.Helper()
+	return write_tar_gz(t, func(tw *tar.Writer) error {
+		for _, hdr := range headers {
+			if err := tw.WriteHeader(&hdr); err != nil {
+				return err
+			}
+			if hdr.Typeflag == tar.TypeReg {
+				if _, err := tw.Write([]byte(strings.Repeat("x", int(hdr.Size)))); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func write_tar_gz(t *testing.T, write func(*tar.Writer) error) string {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for name, body := range entries {
-		switch {
-		case strings.HasSuffix(name, "/"):
-			_ = tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o755})
-		case strings.HasPrefix(body, "->"):
-			_ = tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: body[2:]})
-		default:
-			_ = tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(body))})
-			_, _ = tw.Write([]byte(body))
-		}
+	if err := write(tw); err != nil {
+		t.Fatal(err)
 	}
 	_ = tw.Close()
 	_ = gz.Close()
@@ -216,12 +246,15 @@ func TestExtract_RefusesEscapes(t *testing.T) {
 		{"link": "->/etc/passwd"},
 		{"link": `->\Windows\System32`},
 		{"link": "->../../outside"},
+		// A link that stays inside the archive is refused too: release
+		// archives hold none, and a link is a path to somewhere else.
+		{"a/": "", "a/b": "x", "a/l": "->b"},
 	} {
 		if err := extract_tar_gz(tar_gz(t, entries), t.TempDir()); err == nil {
 			t.Errorf("%v should be refused", entries)
 		}
 	}
-	if err := extract_tar_gz(tar_gz(t, map[string]string{"a/": "", "a/b": "x", "a/l": "->b"}), t.TempDir()); err != nil {
+	if err := extract_tar_gz(tar_gz(t, map[string]string{"a/": "", "a/b": "x"}), t.TempDir()); err != nil {
 		t.Errorf("safe archive: %v", err)
 	}
 	junk := filepath.Join(t.TempDir(), "junk")
@@ -231,6 +264,59 @@ func TestExtract_RefusesEscapes(t *testing.T) {
 	}
 	if err := extract_tar_gz(filepath.Join(t.TempDir(), "missing"), t.TempDir()); err == nil {
 		t.Error("missing archive should fail")
+	}
+}
+
+func TestExtract_RefusesLinksAndSpecialFiles(t *testing.T) {
+	dir := func(name string) tar.Header {
+		return tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o755}
+	}
+	link := func(name, target string) tar.Header {
+		return tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: target}
+	}
+	file := func(name string, size int64) tar.Header {
+		return tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: size}
+	}
+	cases := []struct {
+		name    string
+		headers []tar.Header
+	}{
+		// #203's repro: each link's target reads as inside the archive,
+		// yet following them lands outside the staging folder.
+		{"chained links to the parent", []tar.Header{
+			dir("d/"), link("d/l", ".."), dir("d/l/"), link("d/l/m", ".."), file("d/l/m/evil", 4)}},
+		{"hard link", []tar.Header{file("ymm", 1), {Name: "copy", Typeflag: tar.TypeLink, Linkname: "ymm"}}},
+		{"fifo", []tar.Header{{Name: "pipe", Typeflag: tar.TypeFifo}}},
+		{"character device", []tar.Header{{Name: "dev/null", Typeflag: tar.TypeChar, Devmajor: 1, Devminor: 3}}},
+		{"block device", []tar.Header{{Name: "dev/sda", Typeflag: tar.TypeBlock, Devmajor: 8, Devminor: 0}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// base holds the staging folder, so a file written "outside" staging is still found.
+			base := t.TempDir()
+			stage := filepath.Join(base, "stage")
+			if err := os.MkdirAll(stage, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			err := extract_tar_gz(tar_gz_of(t, c.headers...), stage)
+			if !errors.Is(err, errUnsupportedEntry) {
+				t.Errorf("err = %v, want errUnsupportedEntry", err)
+			}
+			if entries, _ := os.ReadDir(base); len(entries) != 1 || entries[0].Name() != "stage" {
+				t.Errorf("something was written next to the staging folder: %v", entries)
+			}
+		})
+	}
+
+	// tar's own metadata is not an entry: it extracts nothing.
+	dest := t.TempDir()
+	global := tar.Header{Name: "pax_global_header", Typeflag: tar.TypeXGlobalHeader,
+		PAXRecords: map[string]string{"comment": "ymm"}, Format: tar.FormatPAX}
+	if err := extract_tar_gz(tar_gz_of(t, global, file("ymm", 1)), dest); err != nil {
+		t.Fatalf("archive with a PAX global header: %v", err)
+	}
+	if entries, _ := os.ReadDir(dest); len(entries) != 1 || entries[0].Name() != "ymm" {
+		t.Errorf("extracted %v, want only ymm", entries)
 	}
 }
 
